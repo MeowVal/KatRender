@@ -86,6 +86,10 @@
               "target": "Package",
               "version": "[2026.10.3, )"
             },
+            "Ahwoo.BRUTAL.Slang": {
+              "target": "Package",
+              "version": "[2026.10.3, )"
+            },
             "Ahwoo.BRUTAL.Vulkan": {
               "target": "Package",
               "version": "[2026.10.3, )"

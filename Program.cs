@@ -2,7 +2,7 @@
 using Brutal;
 using Brutal.GlfwApi;
 using Brutal.Numerics;
-using Brutal.ShaderCApi;
+using Brutal.SlangApi;
 using Brutal.Strings;
 using Brutal.VulkanApi;
 using Brutal.VulkanApi.Abstractions;
@@ -218,35 +218,49 @@ static unsafe void Run()
         );
 
     // Shaders: positions and colours come from the vertex buffer.
-    using var compiler = ShaderC.CreateCompiler();
-    using var options = ShaderC.CreateCompilerOptions();
-
-    VkShaderModule CompileShader(ReadOnlySpan<byte> glsl, ShaderKind kind)
+    VkShaderModule CompileShader(ReadOnlySpan<byte> source, ReadOnlySpan<byte> entryPoint, Stage stage)
     {
-        using var spirv = compiler.Compile(glsl, kind, "shader"u8, "main"u8, options);
-        return ShaderModuleExtensions.FromSpirv(
-            device,
-            new ReadOnlySpan<byte>(spirv.GetBytes(), (int)spirv.GetLength()),
-            null
-        );
+        var globalSession = Slang.CreateGlobalSession();
+        
+        using var request = globalSession.CreateCompileRequest();
+        
+        request.SetCodeGenTarget(CompileTarget.Spirv);
+        
+        var translationUnit = request.AddTranslationUnit(SourceLanguage.Slang, "shader"u8);
+
+        request.AddTranslationUnitSourceString(translationUnit, "shader.slang"u8, source);
+
+        var ep = request.AddEntryPoint(translationUnit, entryPoint, stage);
+
+        var result = request.Compile();
+        
+        if (result.IsFailure)
+        {
+            throw new Exception(request.GetDiagnosticOutput().ToString());
+        }
+        
+        var code = request.GetEntryPointCode(ep, out var size);
+
+        return ShaderModuleExtensions.FromSpirv(device, new ReadOnlySpan<byte>(code, (int)size), null);
     }
 
-    var vertexSource = AssetManager.LoadBytes("Shaders/Triangle.vert");
-    var fragmentSource = AssetManager.LoadBytes("Shaders/Triangle.frag");
+    var shaderSource = AssetManager.LoadBytes("Shaders/Triangle.slang");
     // ShaderStages owns the modules and destroys them on Dispose.
     using var shaderStages = new ShaderStages(
         device,
         [
             Presets.ShaderStage.Vertex(
                 CompileShader(
-                    vertexSource,
-                    ShaderKind.VertexShader
+                    shaderSource,
+                    "vertexMain"u8,
+                    Stage.Vertex
                 )
             ),
             Presets.ShaderStage.Fragment(
                 CompileShader(
-                    fragmentSource,
-                    ShaderKind.FragmentShader
+                    shaderSource,
+                    "fragmentMain"u8,
+                    Stage.Fragment
                 )
             ),
         ],

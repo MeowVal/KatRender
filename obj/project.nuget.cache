@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "dgSpecHash": "z2MpA0yfG5k=",
+  "dgSpecHash": "tZzlHBaRwWo=",
   "success": true,
   "projectFilePath": "/home/meowval/Projects/KatRender/KatRender.csproj",
   "expectedPackageFiles": [
@@ -24,6 +24,8 @@
     "/home/meowval/.nuget/packages/ahwoo.brutal.raknet.native/2026.10.3/ahwoo.brutal.raknet.native.2026.10.3.nupkg.sha512",
     "/home/meowval/.nuget/packages/ahwoo.brutal.shaderc/2026.10.3/ahwoo.brutal.shaderc.2026.10.3.nupkg.sha512",
     "/home/meowval/.nuget/packages/ahwoo.brutal.shaderc.native/2026.10.3/ahwoo.brutal.shaderc.native.2026.10.3.nupkg.sha512",
+    "/home/meowval/.nuget/packages/ahwoo.brutal.slang/2026.10.3/ahwoo.brutal.slang.2026.10.3.nupkg.sha512",
+    "/home/meowval/.nuget/packages/ahwoo.brutal.slang.native/2026.10.3/ahwoo.brutal.slang.native.2026.10.3.nupkg.sha512",
     "/home/meowval/.nuget/packages/ahwoo.brutal.strings/2026.10.2/ahwoo.brutal.strings.2026.10.2.nupkg.sha512",
     "/home/meowval/.nuget/packages/ahwoo.brutal.vulkan/2026.10.3/ahwoo.brutal.vulkan.2026.10.3.nupkg.sha512",
     "/home/meowval/.nuget/packages/ahwoo.brutal.vulkan.abstractions/2026.10.3/ahwoo.brutal.vulkan.abstractions.2026.10.3.nupkg.sha512",
