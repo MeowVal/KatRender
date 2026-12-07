@@ -7,6 +7,7 @@ using Brutal.Strings;
 using Brutal.VulkanApi;
 using Brutal.VulkanApi.Abstractions;
 using Brutal.VulkanApi.Vma;
+using KatRender;
 
 
 if (!Glfw.Init())
@@ -230,41 +231,21 @@ static unsafe void Run()
         );
     }
 
+    var vertexSource = AssetManager.LoadBytes("Shaders/Triangle.vert");
+    var fragmentSource = AssetManager.LoadBytes("Shaders/Triangle.frag");
     // ShaderStages owns the modules and destroys them on Dispose.
     using var shaderStages = new ShaderStages(
         device,
         [
             Presets.ShaderStage.Vertex(
                 CompileShader(
-                    """
-            #version 450
-
-            layout(location = 0) in vec2 position;
-            layout(location = 1) in vec3 inColor;
-            layout(location = 0) out vec3 color;
-
-            void main()
-            {
-                gl_Position = vec4(position, 0.0, 1.0);
-                color = inColor;
-            }
-            """u8,
+                    vertexSource,
                     ShaderKind.VertexShader
                 )
             ),
             Presets.ShaderStage.Fragment(
                 CompileShader(
-                    """
-            #version 450
-
-            layout(location = 0) in vec3 color;
-            layout(location = 0) out vec4 outColor;
-
-            void main()
-            {
-                outColor = vec4(color, 1.0);
-            }
-            """u8,
+                    fragmentSource,
                     ShaderKind.FragmentShader
                 )
             ),
