@@ -2,3 +2,5 @@
 /.idea
 /obj/Debug
 Folder.DotSettings.user
+/obj
+obj/rider.project.model.nuget.info
