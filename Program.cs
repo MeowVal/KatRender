@@ -217,47 +217,25 @@ static unsafe void Run()
             null
         );
 
-    // Shaders: positions and colours come from the vertex buffer.
-    VkShaderModule CompileShader(ReadOnlySpan<byte> source, ReadOnlySpan<byte> entryPoint, Stage stage)
-    {
-        var globalSession = Slang.CreateGlobalSession();
-        
-        using var request = globalSession.CreateCompileRequest();
-        
-        request.SetCodeGenTarget(CompileTarget.Spirv);
-        
-        var translationUnit = request.AddTranslationUnit(SourceLanguage.Slang, "shader"u8);
+    
+   
 
-        request.AddTranslationUnitSourceString(translationUnit, "shader.slang"u8, source);
-
-        var ep = request.AddEntryPoint(translationUnit, entryPoint, stage);
-
-        var result = request.Compile();
-        
-        if (result.IsFailure)
-        {
-            throw new Exception(request.GetDiagnosticOutput().ToString());
-        }
-        
-        var code = request.GetEntryPointCode(ep, out var size);
-
-        return ShaderModuleExtensions.FromSpirv(device, new ReadOnlySpan<byte>(code, (int)size), null);
-    }
-
-    var shaderSource = AssetManager.LoadBytes("Shaders/Triangle.slang");
+    var shaderSource = "Shaders/Triangle.slang"u8;
     // ShaderStages owns the modules and destroys them on Dispose.
     using var shaderStages = new ShaderStages(
         device,
         [
             Presets.ShaderStage.Vertex(
-                CompileShader(
+                SlangShaderCompiler.Compile(
+                    device,
                     shaderSource,
                     "vertexMain"u8,
                     Stage.Vertex
                 )
             ),
             Presets.ShaderStage.Fragment(
-                CompileShader(
+                SlangShaderCompiler.Compile(
+                    device,
                     shaderSource,
                     "fragmentMain"u8,
                     Stage.Fragment
