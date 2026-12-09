@@ -11,6 +11,8 @@ public sealed class GpuBuffer : IDisposable
     public VkBuffer Buffer { get; }
 
     public VmaAllocation Allocation { get; }
+    
+    public VmaAllocationInfo AllocationInfo { get; }
 
     public ByteSize Size { get; }
 
@@ -18,11 +20,13 @@ public sealed class GpuBuffer : IDisposable
         VmaAllocator allocator,
         VkBuffer buffer,
         VmaAllocation allocation,
+        VmaAllocationInfo allocationInfo,
         ByteSize size)
     {
         _allocator = allocator;
         Buffer = buffer;
         Allocation = allocation;
+        AllocationInfo = allocationInfo;
         Size = size;
     }
     
@@ -46,7 +50,39 @@ public sealed class GpuBuffer : IDisposable
 
         allocator.FlushAllocation(allocation, ByteSize.Zero, verticesSize);
 
-        return new GpuBuffer(allocator, buffer, allocation, verticesSize);
+        return new GpuBuffer(allocator, buffer, allocation, allocationInfo, verticesSize);
+    }
+    
+    public static unsafe GpuBuffer CreateUniformBuffer<T>(VmaAllocator allocator, ReadOnlySpan<T> uniforms) where T : unmanaged
+    {
+        var uniformSize = ByteSize.Of(uniforms);
+
+        allocator.CreateBuffer(
+            new VkBufferCreateInfo { Size = uniformSize, Usage = VkBufferUsageFlags.UniformBufferBit },
+            new VmaAllocationCreateInfo
+            {
+                Usage = VmaMemoryUsage.Auto, 
+                Flags = VmaAllocationCreateFlags.HostAccessSequentialWriteBit | VmaAllocationCreateFlags.MappedBit
+            },
+            out var buffer,
+            out var allocation,
+            out var allocationInfo
+        );
+
+        uniforms.CopyTo(new Span<T>((void*)allocationInfo.PMappedData, uniforms.Length));
+
+        allocator.FlushAllocation(allocation, ByteSize.Zero, uniformSize);
+
+        return new GpuBuffer(allocator, buffer, allocation, allocationInfo, uniformSize);
+    }
+    
+    public unsafe void Upload<T>(ReadOnlySpan<T> data) where T : unmanaged
+    { 
+        var destination = new Span<T>((void*)AllocationInfo.PMappedData, data.Length);
+        
+        data.CopyTo(destination);
+
+        _allocator.FlushAllocation(Allocation, ByteSize.Zero, Size);
     }
 
     public void Dispose()

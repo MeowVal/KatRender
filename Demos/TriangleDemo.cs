@@ -2,10 +2,8 @@
 using Brutal.GlfwApi;
 using Brutal.Numerics;
 using Brutal.SlangApi;
-using Brutal.Strings;
 using Brutal.VulkanApi;
 using Brutal.VulkanApi.Abstractions;
-using Brutal.VulkanApi.Vma;
 using KatRender.Core;
 using KatRender.Graphics.Buffers;
 using KatRender.Graphics.Shaders;
