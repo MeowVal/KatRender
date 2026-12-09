@@ -20,7 +20,7 @@ public sealed class TriangleDemo : IDemo
             Glfw.Constants.GLFW_FALSE); // A fixed size means no swapchain rebuilds.
 
         using var window = Glfw.CreateWindow(
-            new GlfwWindow.CreateInfo { Title = "Demo Vulkan", Size = new int2(640, 480) }
+            new GlfwWindow.CreateInfo { Title = "Triangle Demo", Size = new int2(640, 480) }
         );
 
         window.OnKey += (handle, key, _, _, _) =>
