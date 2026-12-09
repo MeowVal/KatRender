@@ -97,81 +97,7 @@ public sealed class TriangleDemo : IDemo
 
         var vertexBuffer = GpuBuffer.CreateVertexBuffer(allocator, vertices);
 
-        // Swapchain: one image view per swapchain image.
-        var capabilities = physicalDevice.GetSurfaceCapabilitiesKHR(surface);
-
-        // CurrentExtent is 0xFFFFFFFF (-1 as an int) when the surface lets the swapchain pick its size.
-        var extent = capabilities.CurrentExtent;
-        if (extent.Width == -1 && extent.Height == -1)
-            extent = new VkExtent2D(
-                Math.Clamp(window.FramebufferSize.X, capabilities.MinImageExtent.Width,
-                    capabilities.MaxImageExtent.Width),
-                Math.Clamp(window.FramebufferSize.Y, capabilities.MinImageExtent.Height,
-                    capabilities.MaxImageExtent.Height)
-            );
-
-        // Ask for double buffering, within the surface's limits (a MaxImageCount of 0 means no limit).
-        var imageCount = Math.Max(capabilities.MinImageCount, 2);
-        if (capabilities.MaxImageCount > 0)
-            imageCount = Math.Min(imageCount, capabilities.MaxImageCount);
-
-        // Opaque if the surface supports it, otherwise the first mode it does support.
-        VkCompositeAlphaFlagsKHR[] alphaModes =
-        [
-            VkCompositeAlphaFlagsKHR.OpaqueBitKHR,
-            VkCompositeAlphaFlagsKHR.PreMultipliedBitKHR,
-            VkCompositeAlphaFlagsKHR.PostMultipliedBitKHR,
-            VkCompositeAlphaFlagsKHR.InheritBitKHR,
-        ];
-        var compositeAlpha = alphaModes.First(mode => (capabilities.SupportedCompositeAlpha & mode) != 0);
-
-        Span<VkSurfaceFormatKHR> surfaceFormats =
-            stackalloc VkSurfaceFormatKHR[physicalDevice.GetSurfaceFormatsKHR_Count(surface)];
-        physicalDevice.GetSurfaceFormatsKHR_Write(surface, surfaceFormats);
-        var format = surfaceFormats[0].Format;
-
-        var swapchain = device.CreateSwapchainKHR(
-            new VkSwapchainCreateInfoKHR
-            {
-                Surface = surface,
-                MinImageCount = imageCount,
-                ImageFormat = format,
-                ImageColorSpace = surfaceFormats[0].ColorSpace,
-                ImageExtent = extent,
-                ImageArrayLayers = 1,
-                ImageUsage = VkImageUsageFlags.ColorAttachmentBit,
-                ImageSharingMode = VkSharingMode.Exclusive,
-                PreTransform = capabilities.CurrentTransform,
-                CompositeAlpha = compositeAlpha,
-                PresentMode = VkPresentModeKHR.FifoKHR,
-                Clipped = true,
-            },
-            null
-        );
-
-        var images = new VkImage[device.GetSwapchainImagesKHR_Count(swapchain)];
-        device.GetSwapchainImagesKHR_Write(swapchain, images);
-
-        var colorRange = new VkImageSubresourceRange
-        {
-            AspectMask = VkImageAspectFlags.ColorBit,
-            LevelCount = 1,
-            LayerCount = 1,
-        };
-        var imageViews = new VkImageView[images.Length];
-        for (var i = 0; i < images.Length; i++)
-            imageViews[i] = device.CreateImageView(
-                new VkImageViewCreateInfo
-                {
-                    Image = images[i],
-                    ViewType = VkImageViewType._2D,
-                    Format = format,
-                    SubresourceRange = colorRange,
-                },
-                null
-            );
-
-
+        var swapchain = Swapchain.Create(physicalDevice, device, surface, window);
 
 
         var shaderSource = "Shaders/Triangle.slang"u8;
@@ -204,11 +130,11 @@ public sealed class TriangleDemo : IDemo
         var vertexInput = new VertexInput(1, 2).AddBindingWithAttributes<Vertex>(0, 0, VkVertexInputRate.Vertex);
         var viewport = new VkViewport
         {
-            Width = extent.Width,
-            Height = extent.Height,
+            Width = swapchain.Extent.Width,
+            Height = swapchain.Extent.Height,
             MaxDepth = 1,
         };
-        var scissor = new VkRect2D(extent);
+        var scissor = new VkRect2D(swapchain.Extent);
         var viewportState = new VkPipelineViewportStateCreateInfo
         {
             ViewportCount = 1,
@@ -216,8 +142,8 @@ public sealed class TriangleDemo : IDemo
             ScissorCount = 1,
             Scissors = &scissor,
         };
-        var rendering = new VkPipelineRenderingCreateInfo
-            { ColorAttachmentCount = 1, ColorAttachmentFormats = &format };
+        var format = swapchain.Format;
+        var rendering = new VkPipelineRenderingCreateInfo { ColorAttachmentCount = 1, ColorAttachmentFormats = &format };
 
         var pipelineLayout = device.CreatePipelineLayout([], [], null);
         var pipeline = device.CreateGraphicsPipeline(
@@ -252,7 +178,7 @@ public sealed class TriangleDemo : IDemo
         );
 
         var imageAvailable = device.CreateSemaphore(new VkSemaphoreCreateInfo(), null);
-        var renderFinished = images.Select(_ => device.CreateSemaphore(new VkSemaphoreCreateInfo(), null)).ToArray();
+        var renderFinished = swapchain.Images.Select(_ => device.CreateSemaphore(new VkSemaphoreCreateInfo(), null)).ToArray();
         var frameFence = device.CreateFence(VkFenceCreateFlags.SignaledBit, null);
 
         void TransitionImage(
@@ -281,7 +207,7 @@ public sealed class TriangleDemo : IDemo
                         SrcQueueFamilyIndex = VK.QUEUE_FAMILY_IGNORED,
                         DstQueueFamilyIndex = VK.QUEUE_FAMILY_IGNORED,
                         Image = image,
-                        SubresourceRange = colorRange,
+                        SubresourceRange = swapchain.ColourRange,
                     },
                 ]
             );
@@ -296,8 +222,8 @@ public sealed class TriangleDemo : IDemo
 
             // The window can't be resized, so the swapchain is never rebuilt: ErrorOutOfDateKHR throws here and a
             // SuboptimalKHR result is ignored. A resizable window would recreate the swapchain in both cases.
-            device.AcquireNextImageKHR(swapchain, -1, imageAvailable, VkFence.NullHandle, out var imageIndex);
-            var image = images[imageIndex];
+            device.AcquireNextImageKHR(swapchain.Handle, -1, imageAvailable, VkFence.NullHandle, out var imageIndex);
+            var image = swapchain.Images[imageIndex];
 
             commandBuffer.Reset();
             commandBuffer.Begin(VkCommandBufferUsageFlags.OneTimeSubmitBit);
@@ -314,7 +240,7 @@ public sealed class TriangleDemo : IDemo
 
             var colorAttachment = new VkRenderingAttachmentInfo
             {
-                ImageView = imageViews[imageIndex],
+                ImageView = swapchain.ImageViews[imageIndex],
                 ImageLayout = VkImageLayout.ColorAttachmentOptimal,
                 LoadOp = VkAttachmentLoadOp.Clear,
                 StoreOp = VkAttachmentStoreOp.Store,
@@ -324,7 +250,7 @@ public sealed class TriangleDemo : IDemo
             commandBuffer.BeginRendering(
                 new VkRenderingInfo
                 {
-                    RenderArea = new VkRect2D(extent),
+                    RenderArea = new VkRect2D(swapchain.Extent),
                     LayerCount = 1,
                     ColorAttachmentCount = 1,
                     ColorAttachments = &colorAttachment,
@@ -356,13 +282,14 @@ public sealed class TriangleDemo : IDemo
                 frameFence
             );
 
+            var swapchains = swapchain.Handle;
             queue.PresentKHR(
                 new VkPresentInfoKHR
                 {
                     WaitSemaphoreCount = 1,
                     WaitSemaphores = &signalSemaphore,
                     SwapchainCount = 1,
-                    Swapchains = &swapchain,
+                    Swapchains = &swapchains,
                     ImageIndices = &imageIndex,
                 }
             );
@@ -381,12 +308,9 @@ public sealed class TriangleDemo : IDemo
         device.DestroyCommandPool(commandPool, null);
         device.DestroyPipeline(pipeline, null);
         device.DestroyPipelineLayout(pipelineLayout, null);
-        foreach (var imageView in imageViews)
-            device.DestroyImageView(imageView, null);
-        device.DestroySwapchainKHR(swapchain, null);
+        swapchain.Dispose();
         instance.DestroySurfaceKHR(surface, null);
     }
-
 
     struct Vertex(float2 position, float3 color)
     {
@@ -394,35 +318,3 @@ public sealed class TriangleDemo : IDemo
         public float3 Color = color;
     }
 }
-/*static void Run()
-{
-using var window = Glfw.CreateWindow(
-    new GlfwWindow.CreateInfo
-    {
-        Title = "Hello Glfw",
-        Size = new int2(640, 480),
-        Monitor = GlfwMonitor.Null, // Windowed mode.
-        Share = null, // No shared context.
-    }
-);
-window.OnKey += (handle, key, _, _, _) =>
-{
-    if (key == GlfwKey.Escape)
-        handle.ShouldClose = true;
-};
-while (!window.ShouldClose)
-    Glfw.PollEvents();
-}*/
-/*
-Glfw.WindowHint(GlfwWindowHint.ClientApi, 0);
-var window = Glfw.CreateWindow(new GlfwWindow.CreateInfo
-{
-    Title = "Hello BRUTAL",
-    Size = new int2(1280, 720),
-});
-
-while (!window.ShouldClose)
-    Glfw.PollEvents();
-
-Glfw.Terminate();
-*/
