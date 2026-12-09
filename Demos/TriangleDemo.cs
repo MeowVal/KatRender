@@ -6,6 +6,7 @@ using Brutal.Strings;
 using Brutal.VulkanApi;
 using Brutal.VulkanApi.Abstractions;
 using Brutal.VulkanApi.Vma;
+using KatRender.Core;
 using KatRender.Graphics.Buffers;
 using KatRender.Graphics.Shaders;
 using KatRender.Graphics.Vulkan;
@@ -30,62 +31,7 @@ public sealed class TriangleDemo : IDemo
                 handle.ShouldClose = true;
         };
 
-        // VulkanHelpers adds whatever this OS needs (e.g. portability enumeration for MoltenVK).
-        var instanceExtensions = new HashSet<string>();
-        VulkanHelpers.AddPlatformRequiredExtensions(instanceExtensions);
-        var glfwExtensions = Glfw.GetRequiredInstanceExtensions(out var glfwExtensionCount);
-        for (var i = 0; i < glfwExtensionCount; i++)
-            instanceExtensions.Add(Utf8.GetString(glfwExtensions[i]));
-
-        using var instance = Vulkan.CreateInstance(
-            new Instance.CreateInfo
-            {
-                // For dynamic rendering.
-                AppInfo = new VkApplicationInfo { ApiVersion = (int)VulkanHelpers.Api.VERSION_1_3 },
-                Flags = VulkanHelpers.GetPlatformRequiredInstanceCreateFlags(),
-                EnabledExtensions = instanceExtensions,
-                EnabledLayers = [],
-            }
-        );
-
-        if (Glfw.CreateWindowSurface(instance.VkHandle, window, out var surfaceHandle) != (int)VkResult.Success)
-            throw new InvalidOperationException("Failed to create a Vulkan surface for the window");
-        var surface = new VkSurfaceKHR((nint)surfaceHandle);
-
-        // One queue draws and presents, so find a device with a queue family that can do both.
-        var selection = PhysicalDevicePicker.PickDevice(instance, surface);
-
-        if (selection is null)
-            throw new InvalidOperationException("No Vulkan device has a queue family that can draw and present to the window");
-
-        var physicalDevice = selection.Value.Device;
-        var queueFamily = selection.Value.GraphicsQueueFamily;
-        
-        var deviceExtensions = VulkanDeviceFactory.GetRequiredDeviceExtensions(physicalDevice);
-
-        var priority = 1.0f;
-        var vulkan13Features = new VkPhysicalDeviceVulkan13Features { DynamicRendering = true };
-
-        using var device = physicalDevice.CreateDevice(
-            new DeviceEx.CreateInfo
-            {
-                Extensions = deviceExtensions,
-                QueueCreateInfos =
-                [
-                    new VkDeviceQueueCreateInfo
-                    {
-                        QueueFamilyIndex = queueFamily,
-                        QueueCount = 1,
-                        QueuePriorities = &priority,
-                    },
-                ],
-                Next = &vulkan13Features,
-            }
-        );
-
-        var queue = device.GetQueue(queueFamily, 0);
-
-        var allocator = VulkanDeviceFactory.CreateAllocator(device, instance, physicalDevice);
+        using var context = GraphicsContext.Create(window);
 
         ReadOnlySpan<Vertex> vertices =
         [
@@ -93,21 +39,20 @@ public sealed class TriangleDemo : IDemo
             new(new float2(0.5f, 0.5f), new float3(0.0f, 1.0f, 0.0f)),
             new(new float2(-0.5f, 0.5f), new float3(0.0f, 0.0f, 1.0f)),
         ];
-        var verticesSize = ByteSize.Of(vertices);
+        
+        var vertexBuffer = GpuBuffer.CreateVertexBuffer(context.Allocator, vertices);
 
-        var vertexBuffer = GpuBuffer.CreateVertexBuffer(allocator, vertices);
-
-        var swapchain = Swapchain.Create(physicalDevice, device, surface, window);
+        using var swapchain = Swapchain.Create(context.PhysicalDevice, context.Device, context.Surface, window);
 
 
         var shaderSource = "Shaders/Triangle.slang"u8;
         // ShaderStages owns the modules and destroys them on Dispose.
         using var shaderStages = new ShaderStages(
-            device,
+            context.Device,
             [
                 Presets.ShaderStage.Vertex(
                     SlangShaderCompiler.Compile(
-                        device,
+                        context.Device,
                         shaderSource,
                         "vertexMain"u8,
                         Stage.Vertex
@@ -115,7 +60,7 @@ public sealed class TriangleDemo : IDemo
                 ),
                 Presets.ShaderStage.Fragment(
                     SlangShaderCompiler.Compile(
-                        device,
+                        context.Device,
                         shaderSource,
                         "fragmentMain"u8,
                         Stage.Fragment
@@ -145,8 +90,8 @@ public sealed class TriangleDemo : IDemo
         var format = swapchain.Format;
         var rendering = new VkPipelineRenderingCreateInfo { ColorAttachmentCount = 1, ColorAttachmentFormats = &format };
 
-        var pipelineLayout = device.CreatePipelineLayout([], [], null);
-        var pipeline = device.CreateGraphicsPipeline(
+        var pipelineLayout = context.Device.CreatePipelineLayout([], [], null);
+        var pipeline = context.Device.CreateGraphicsPipeline(
             VkPipelineCache.NullHandle,
             new VkGraphicsPipelineCreateInfo
             {
@@ -165,21 +110,19 @@ public sealed class TriangleDemo : IDemo
         );
 
         // Commands and synchronisation: one frame in flight.
-        var commandPool = device.CreateCommandPool(
+        var commandPool = context.Device.CreateCommandPool(
             new VkCommandPoolCreateInfo
             {
-                QueueFamilyIndex = queueFamily,
+                QueueFamilyIndex = context.GraphicsQueueFamily,
                 Flags = VkCommandPoolCreateFlags.ResetCommandBufferBit,
             },
             null
         );
-        var commandBuffer = device.AllocateCommandBuffer(
+        var commandBuffer = context.Device.AllocateCommandBuffer(
             new VkCommandBufferAllocateInfo { CommandPool = commandPool, Level = VkCommandBufferLevel.Primary }
         );
 
-        var imageAvailable = device.CreateSemaphore(new VkSemaphoreCreateInfo(), null);
-        var renderFinished = swapchain.Images.Select(_ => device.CreateSemaphore(new VkSemaphoreCreateInfo(), null)).ToArray();
-        var frameFence = device.CreateFence(VkFenceCreateFlags.SignaledBit, null);
+        using var frameSync = FrameSync.Create(context.Device,swapchain.Images);
 
         void TransitionImage(
             VkImage image,
@@ -217,12 +160,7 @@ public sealed class TriangleDemo : IDemo
         {
             Glfw.PollEvents();
 
-            device.WaitForFence(frameFence, -1);
-            device.ResetFences([frameFence]);
-
-            // The window can't be resized, so the swapchain is never rebuilt: ErrorOutOfDateKHR throws here and a
-            // SuboptimalKHR result is ignored. A resizable window would recreate the swapchain in both cases.
-            device.AcquireNextImageKHR(swapchain.Handle, -1, imageAvailable, VkFence.NullHandle, out var imageIndex);
+            var imageIndex = frameSync.BeginFrame(swapchain.Handle);
             var image = swapchain.Images[imageIndex];
 
             commandBuffer.Reset();
@@ -273,17 +211,17 @@ public sealed class TriangleDemo : IDemo
 
             commandBuffer.End();
 
-            var signalSemaphore = renderFinished[imageIndex];
-            queue.Submit(
-                [imageAvailable],
+            var signalSemaphore = frameSync.GetRenderFinished(imageIndex);
+            context.GraphicsQueue.Submit(
+                [frameSync.ImageAvailable],
                 [VkPipelineStageFlags.ColorAttachmentOutputBit],
                 [commandBuffer],
                 [signalSemaphore],
-                frameFence
+                frameSync.FrameFence
             );
 
             var swapchains = swapchain.Handle;
-            queue.PresentKHR(
+            context.GraphicsQueue.PresentKHR(
                 new VkPresentInfoKHR
                 {
                     WaitSemaphoreCount = 1,
@@ -297,19 +235,11 @@ public sealed class TriangleDemo : IDemo
 
         // The handles above aren't IDisposable, so they're destroyed here once the GPU is idle, before the
         // using declarations dispose the shader stages, device, instance and window.
-        device.WaitIdle();
 
-        allocator.DestroyBuffer(vertexBuffer.Buffer, vertexBuffer.Allocation);
-        device.DestroyVmaAllocator(allocator);
-        device.DestroyFence(frameFence, null);
-        device.DestroySemaphore(imageAvailable, null);
-        foreach (var semaphore in renderFinished)
-            device.DestroySemaphore(semaphore, null);
-        device.DestroyCommandPool(commandPool, null);
-        device.DestroyPipeline(pipeline, null);
-        device.DestroyPipelineLayout(pipelineLayout, null);
-        swapchain.Dispose();
-        instance.DestroySurfaceKHR(surface, null);
+        context.Allocator.DestroyBuffer(vertexBuffer.Buffer, vertexBuffer.Allocation);
+        context.Device.DestroyCommandPool(commandPool, null);
+        context.Device.DestroyPipeline(pipeline, null);
+        context.Device.DestroyPipelineLayout(pipelineLayout, null);
     }
 
     struct Vertex(float2 position, float3 color)

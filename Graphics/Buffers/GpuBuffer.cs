@@ -6,43 +6,26 @@ namespace KatRender.Graphics.Buffers;
 
 public readonly record struct GpuBuffer(VkBuffer Buffer, VmaAllocation Allocation, ByteSize Size)
 {
-    public static unsafe GpuBuffer CreateVertexBuffer<T>(
-        VmaAllocator allocator,
-        ReadOnlySpan<T> data)
-        where T : unmanaged
+    public static unsafe GpuBuffer CreateVertexBuffer<T>(VmaAllocator allocator, ReadOnlySpan<T> vertices) where T : unmanaged
     {
-        var size = ByteSize.Of(data);
+        var verticesSize = ByteSize.Of(vertices);
 
         allocator.CreateBuffer(
-            new VkBufferCreateInfo
-            {
-                Size = size,
-                Usage = VkBufferUsageFlags.VertexBufferBit
-            },
+            new VkBufferCreateInfo { Size = verticesSize, Usage = VkBufferUsageFlags.VertexBufferBit },
             new VmaAllocationCreateInfo
             {
-                Usage = VmaMemoryUsage.Auto,
-                Flags =
-                    VmaAllocationCreateFlags.HostAccessSequentialWriteBit |
-                    VmaAllocationCreateFlags.MappedBit
+                Usage = VmaMemoryUsage.Auto, 
+                Flags = VmaAllocationCreateFlags.HostAccessSequentialWriteBit | VmaAllocationCreateFlags.MappedBit
             },
             out var buffer,
             out var allocation,
-            out var allocationInfo);
+            out var allocationInfo
+            );
 
-        data.CopyTo(
-            new Span<T>(
-                (void*)allocationInfo.PMappedData,
-                data.Length));
+        vertices.CopyTo(new Span<T>((void*)allocationInfo.PMappedData, vertices.Length));
 
-        allocator.FlushAllocation(
-            allocation,
-            ByteSize.Zero,
-            size);
+        allocator.FlushAllocation(allocation, ByteSize.Zero, verticesSize);
 
-        return new GpuBuffer(
-            buffer,
-            allocation,
-            size);
+        return new GpuBuffer(buffer, allocation, verticesSize);
     }
 }
