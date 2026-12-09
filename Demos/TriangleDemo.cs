@@ -6,7 +6,7 @@ using Brutal.Strings;
 using Brutal.VulkanApi;
 using Brutal.VulkanApi.Abstractions;
 using Brutal.VulkanApi.Vma;
-using KatRender.Core;
+using KatRender.Graphics.Buffers;
 using KatRender.Graphics.Shaders;
 using KatRender.Graphics.Vulkan;
 
@@ -95,20 +95,7 @@ public sealed class TriangleDemo : IDemo
         ];
         var verticesSize = ByteSize.Of(vertices);
 
-        allocator.CreateBuffer(
-            new VkBufferCreateInfo { Size = verticesSize, Usage = VkBufferUsageFlags.VertexBufferBit },
-            new VmaAllocationCreateInfo
-            {
-                Usage = VmaMemoryUsage.Auto,
-                Flags = VmaAllocationCreateFlags.HostAccessSequentialWriteBit | VmaAllocationCreateFlags.MappedBit,
-            },
-            out var vertexBuffer,
-            out var vertexAllocation,
-            out var vertexAllocationInfo
-        );
-
-        vertices.CopyTo(new Span<Vertex>((void*)vertexAllocationInfo.PMappedData, vertices.Length));
-        allocator.FlushAllocation(vertexAllocation, ByteSize.Zero, verticesSize); // A no-op on host-coherent memory.
+        var vertexBuffer = GpuBuffer.CreateVertexBuffer(allocator, vertices);
 
         // Swapchain: one image view per swapchain image.
         var capabilities = physicalDevice.GetSurfaceCapabilitiesKHR(surface);
@@ -344,7 +331,7 @@ public sealed class TriangleDemo : IDemo
                 }
             );
             commandBuffer.BindPipeline(VkPipelineBindPoint.Graphics, pipeline);
-            commandBuffer.BindVertexBuffers(0, [vertexBuffer], [new ByteSize64(0)]);
+            commandBuffer.BindVertexBuffers(0, [vertexBuffer.Buffer], [new ByteSize64(0)]);
             commandBuffer.Draw(3, 1, 0, 0);
             commandBuffer.EndRendering();
 
@@ -385,7 +372,7 @@ public sealed class TriangleDemo : IDemo
         // using declarations dispose the shader stages, device, instance and window.
         device.WaitIdle();
 
-        allocator.DestroyBuffer(vertexBuffer, vertexAllocation);
+        allocator.DestroyBuffer(vertexBuffer.Buffer, vertexBuffer.Allocation);
         device.DestroyVmaAllocator(allocator);
         device.DestroyFence(frameFence, null);
         device.DestroySemaphore(imageAvailable, null);
@@ -399,8 +386,6 @@ public sealed class TriangleDemo : IDemo
         device.DestroySwapchainKHR(swapchain, null);
         instance.DestroySurfaceKHR(surface, null);
     }
-
-    
 
 
     struct Vertex(float2 position, float3 color)
