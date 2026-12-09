@@ -1,4 +1,4 @@
-namespace KatRender;
+namespace KatRender.Core;
 
 public static class AssetManager
 {

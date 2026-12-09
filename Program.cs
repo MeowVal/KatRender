@@ -7,7 +7,7 @@ using Brutal.Strings;
 using Brutal.VulkanApi;
 using Brutal.VulkanApi.Abstractions;
 using Brutal.VulkanApi.Vma;
-using KatRender;
+using KatRender.Graphics.Shaders;
 
 
 if (!Glfw.Init())

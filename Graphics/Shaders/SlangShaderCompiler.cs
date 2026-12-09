@@ -1,11 +1,12 @@
 using Brutal.SlangApi;
-using Brutal.VulkanApi;
 using Brutal.Strings;
+using Brutal.VulkanApi;
 using Brutal.VulkanApi.Abstractions;
+using KatRender.Core;
 
-namespace KatRender;
+namespace KatRender.Graphics.Shaders;
 
-public class SlangShaderCompiler
+public abstract class SlangShaderCompiler
 {
     private static readonly IGlobalSession Session =
         Slang.CreateGlobalSession();
