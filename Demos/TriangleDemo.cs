@@ -40,7 +40,7 @@ public sealed class TriangleDemo : IDemo
             new(new float2(-0.5f, 0.5f), new float3(0.0f, 0.0f, 1.0f)),
         ];
         
-        var vertexBuffer = GpuBuffer.CreateVertexBuffer(context.Allocator, vertices);
+        using var vertexBuffer = GpuBuffer.CreateVertexBuffer(context.Allocator, vertices);
 
         using var swapchain = Swapchain.Create(context.PhysicalDevice, context.Device, context.Surface, window);
 
@@ -109,18 +109,7 @@ public sealed class TriangleDemo : IDemo
             null
         );
 
-        // Commands and synchronisation: one frame in flight.
-        var commandPool = context.Device.CreateCommandPool(
-            new VkCommandPoolCreateInfo
-            {
-                QueueFamilyIndex = context.GraphicsQueueFamily,
-                Flags = VkCommandPoolCreateFlags.ResetCommandBufferBit,
-            },
-            null
-        );
-        var commandBuffer = context.Device.AllocateCommandBuffer(
-            new VkCommandBufferAllocateInfo { CommandPool = commandPool, Level = VkCommandBufferLevel.Primary }
-        );
+        using var commands = CommandContext.Create(context.Device, context.GraphicsQueueFamily);
 
         using var frameSync = FrameSync.Create(context.Device,swapchain.Images);
 
@@ -134,7 +123,7 @@ public sealed class TriangleDemo : IDemo
             VkAccessFlags dstAccess
         )
         {
-            commandBuffer.PipelineBarrier(
+            commands.Buffer.PipelineBarrier(
                 srcStage,
                 dstStage,
                 VkDependencyFlags.None,
@@ -163,8 +152,8 @@ public sealed class TriangleDemo : IDemo
             var imageIndex = frameSync.BeginFrame(swapchain.Handle);
             var image = swapchain.Images[imageIndex];
 
-            commandBuffer.Reset();
-            commandBuffer.Begin(VkCommandBufferUsageFlags.OneTimeSubmitBit);
+            commands.Buffer.Reset();
+            commands.Buffer.Begin(VkCommandBufferUsageFlags.OneTimeSubmitBit);
 
             TransitionImage(
                 image,
@@ -185,7 +174,7 @@ public sealed class TriangleDemo : IDemo
                 ClearValue = new VkClearColorValue { Float32 = new float4(0.1f, 0.1f, 0.1f, 1.0f) },
             };
 
-            commandBuffer.BeginRendering(
+            commands.Buffer.BeginRendering(
                 new VkRenderingInfo
                 {
                     RenderArea = new VkRect2D(swapchain.Extent),
@@ -194,10 +183,10 @@ public sealed class TriangleDemo : IDemo
                     ColorAttachments = &colorAttachment,
                 }
             );
-            commandBuffer.BindPipeline(VkPipelineBindPoint.Graphics, pipeline);
-            commandBuffer.BindVertexBuffers(0, [vertexBuffer.Buffer], [new ByteSize64(0)]);
-            commandBuffer.Draw(3, 1, 0, 0);
-            commandBuffer.EndRendering();
+            commands.Buffer.BindPipeline(VkPipelineBindPoint.Graphics, pipeline);
+            commands.Buffer.BindVertexBuffers(0, [vertexBuffer.Buffer], [new ByteSize64(0)]);
+            commands.Buffer.Draw(3, 1, 0, 0);
+            commands.Buffer.EndRendering();
 
             TransitionImage(
                 image,
@@ -209,13 +198,13 @@ public sealed class TriangleDemo : IDemo
                 VkAccessFlags.None
             );
 
-            commandBuffer.End();
+            commands.Buffer.End();
 
             var signalSemaphore = frameSync.GetRenderFinished(imageIndex);
             context.GraphicsQueue.Submit(
                 [frameSync.ImageAvailable],
                 [VkPipelineStageFlags.ColorAttachmentOutputBit],
-                [commandBuffer],
+                [commands.Buffer],
                 [signalSemaphore],
                 frameSync.FrameFence
             );
@@ -236,8 +225,6 @@ public sealed class TriangleDemo : IDemo
         // The handles above aren't IDisposable, so they're destroyed here once the GPU is idle, before the
         // using declarations dispose the shader stages, device, instance and window.
 
-        context.Allocator.DestroyBuffer(vertexBuffer.Buffer, vertexBuffer.Allocation);
-        context.Device.DestroyCommandPool(commandPool, null);
         context.Device.DestroyPipeline(pipeline, null);
         context.Device.DestroyPipelineLayout(pipelineLayout, null);
     }
