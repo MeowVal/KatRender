@@ -18,11 +18,12 @@ Dictionary<string, Func<IDemo>> demos =
     {
         ["triangle"] = () => new TriangleDemo(),
         ["rotatingSquare"] = () => new RotatingSquareDemo(),
+        ["bouncingCircle"] = () => new BouncingCircleDemo(),
     };
 
 try
 {
-    IDemo demo = new RotatingSquareDemo();
+    IDemo demo = new BouncingCircleDemo();
 
     demo.Run();
 }
