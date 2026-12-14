@@ -22,7 +22,7 @@ public class InputDevicesAndInteractionDemo : IDemo
             Glfw.Constants.GLFW_FALSE); // A fixed size means no swapchain rebuilds.
 
         using var window = Glfw.CreateWindow(
-            new GlfwWindow.CreateInfo { Title = "Bouncy bouncy", Size = new int2(600, 600) }
+            new GlfwWindow.CreateInfo { Title = "Drawing demo", Size = new int2(600, 600) }
         );
         Console.WriteLine("window created "+window.Size);
 
@@ -37,7 +37,7 @@ public class InputDevicesAndInteractionDemo : IDemo
         var verticesList = new List<Vertex>();;
         var r = 0.5f;
 
-        for (var i = 0; i < 360; i++)
+        /*for (var i = 0; i < 360; i++)
         {
             float a0 = i * MathF.PI / 180.0f;
             float a1 = (i + 1) * MathF.PI / 180.0f;
@@ -48,24 +48,43 @@ public class InputDevicesAndInteractionDemo : IDemo
             verticesList.Add(vert0);
             verticesList.Add(vert1);
             verticesList.Add(vert2);
-        }
-        ReadOnlySpan<Vertex> vertices = CollectionsMarshal.AsSpan(verticesList);
+        }*/
+        
+
+        //var mousepos = new float2(0.0f, 0.0f);
+        const int maxPoints = 1024;
         
         
+
+
+        window.OnMouseButton += (handel, button, action, mods) =>
+        {
+            if (button == GlfwMouseButton.Left)
+            {
+                //mousepos = new float2((float)handel.CursorX, (float)handel.CursorY);
+                var point = new Vertex(
+                    new float3((float)handel.CursorX / handel.Size.X * 2.0f - 1.0f,
+                        -1.0f + (float)handel.CursorY / handel.Size.Y * 2.0f, 0f),
+                    new float3(0f, 0f, 0f));
+                AddPointQuad(verticesList, point, 0.04f);
+            }
+        };
+        
+        //ReadOnlySpan<Vertex> vertices = CollectionsMarshal.AsSpan(verticesList);
         float3 v = new float3(0.0f, 0.0f, 0.0f);
-        float3 w = new float3(0.0f, 0.4f, 0.0f);
         
         ReadOnlySpan<Uniforms> uniform =
         [
             new (v), 
         ];
-        using var vertexBuffer = GpuBuffer.CreateVertexBuffer(context.Allocator, vertices);
+        using var vertexBuffer = GpuBuffer.CreateDynamicVertexBuffer<Vertex>(context.Allocator, maxPoints);
         using var uniformBuffer = GpuBuffer.CreateUniformBuffer(context.Allocator, uniform);
 
         using var swapchain = Swapchain.Create(context.PhysicalDevice, context.Device, context.Surface, window);
+        
 
 
-        var shaderSource = "Shaders/BouncingCircle.slang"u8;
+        var shaderSource = "Shaders/InputDevicesAndInteraction.slang"u8;
         // ShaderStages owns the modules and destroys them on Dispose.
         using var shaderStages = new ShaderStages(
             context.Device,
@@ -140,7 +159,7 @@ public class InputDevicesAndInteractionDemo : IDemo
                 StageCount = shaderStages.Count,
                 Stages = shaderStages,
                 VertexInputState = vertexInput,
-                InputAssemblyState = Presets.InputAssembly.TriangleStrip,
+                InputAssemblyState = Presets.InputAssembly.TriangleList,
                 ViewportState = &viewportState,
                 RasterizationState = Presets.Rasterization.Fill.CullNone,
                 MultisampleState = Presets.Multisample.None,
@@ -228,23 +247,25 @@ public class InputDevicesAndInteractionDemo : IDemo
             );
         }
 
-        var stopwatch = Stopwatch.StartNew();
-        var lastTime = stopwatch.Elapsed.TotalSeconds;
+        //var stopwatch = Stopwatch.StartNew();
+        //var lastTime = stopwatch.Elapsed.TotalSeconds;
 
         while (!window.ShouldClose)
         {
             Glfw.PollEvents();
-            var currentTime = stopwatch.Elapsed.TotalSeconds;
-            var deltaTime = (float)(currentTime - lastTime);
-            lastTime = currentTime;
+            //var currentTime = stopwatch.Elapsed.TotalSeconds;
+            //var deltaTime = (float)(currentTime - lastTime);
+            //lastTime = currentTime;
             
-            w[1]*= MathF.Sign(1.0f-0.5f- v.Length());
+            //w[1]*= MathF.Sign(1.0f-0.5f- v.Length());
             
-            v[1] += w[1] * deltaTime;
+            //v[1] += w[1] * deltaTime;
 
-            Uniforms uniforms = new(v); 
+            //Uniforms uniforms = new(v); 
             
-            uniformBuffer.Upload( MemoryMarshal.CreateReadOnlySpan(ref uniforms, 1));
+            //uniformBuffer.Upload( MemoryMarshal.CreateReadOnlySpan(ref uniforms, 1));
+            
+            vertexBuffer.Upload( CollectionsMarshal.AsSpan(verticesList));
             
             var imageIndex = frameSync.BeginFrame(swapchain.Handle);
             var image = swapchain.Images[imageIndex];
@@ -283,7 +304,7 @@ public class InputDevicesAndInteractionDemo : IDemo
             commands.Buffer.BindPipeline(VkPipelineBindPoint.Graphics, pipeline);
             commands.Buffer.BindDescriptorSets(VkPipelineBindPoint.Graphics, pipelineLayout, 0, [descriptorSet], []);
             commands.Buffer.BindVertexBuffers(0, [vertexBuffer.Buffer], [new ByteSize64(0)]);
-            commands.Buffer.Draw(vertices.Length, 1, 0, 0);
+            commands.Buffer.Draw(maxPoints, 1, 0, 0);
             commands.Buffer.EndRendering();
 
             TransitionImage(
@@ -331,6 +352,19 @@ public class InputDevicesAndInteractionDemo : IDemo
     {
         public float3 Position = position;
         public float3 Color = color;
+    }
+    
+    private static void AddPointQuad(List<Vertex> vertices, Vertex point, float size) {
+        var offset = size / 2;
+        vertices.AddRange(
+        [
+            new Vertex(new float3(point.Position.X - offset, point.Position.Y - offset, point.Position.Z), point.Color),
+            new Vertex(new float3(point.Position.X + offset, point.Position.Y - offset, point.Position.Z), point.Color),
+            new Vertex(new float3(point.Position.X - offset, point.Position.Y + offset, point.Position.Z), point.Color),
+            new Vertex(new float3(point.Position.X - offset, point.Position.Y + offset, point.Position.Z), point.Color),
+            new Vertex(new float3(point.Position.X + offset, point.Position.Y - offset, point.Position.Z), point.Color),
+            new Vertex(new float3(point.Position.X + offset, point.Position.Y + offset, point.Position.Z), point.Color),
+        ]);
     }
     
     struct Uniforms(float3 v)

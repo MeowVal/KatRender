@@ -52,6 +52,23 @@ public sealed class GpuBuffer : IDisposable
 
         return new GpuBuffer(allocator, buffer, allocation, allocationInfo, verticesSize);
     }
+    public static GpuBuffer CreateDynamicVertexBuffer<T>(VmaAllocator allocator, int capacity) where T : unmanaged
+    {
+        var size = ByteSize.Of<T>() * capacity;
+
+        allocator.CreateBuffer(
+            new VkBufferCreateInfo { Size = size, Usage = VkBufferUsageFlags.VertexBufferBit },
+            new VmaAllocationCreateInfo
+            {
+                Usage = VmaMemoryUsage.Auto,
+                Flags = VmaAllocationCreateFlags.HostAccessSequentialWriteBit | VmaAllocationCreateFlags.MappedBit
+            },
+            out var buffer,
+            out var allocation,
+            out var allocationInfo);
+
+        return new GpuBuffer(allocator, buffer, allocation, allocationInfo, size);
+    }
     
     public static unsafe GpuBuffer CreateUniformBuffer<T>(VmaAllocator allocator, ReadOnlySpan<T> uniforms) where T : unmanaged
     {
@@ -78,6 +95,9 @@ public sealed class GpuBuffer : IDisposable
     
     public unsafe void Upload<T>(ReadOnlySpan<T> data) where T : unmanaged
     { 
+        if (ByteSize.Of(data) > Size) 
+            throw new InvalidOperationException("Upload exceeds buffer capacity.");
+        
         var destination = new Span<T>((void*)AllocationInfo.PMappedData, data.Length);
         
         data.CopyTo(destination);
