@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Brutal;
 using Brutal.GlfwApi;
@@ -218,11 +219,17 @@ public class RotatingSquareDemo : IDemo
         }
 
         float theta = 0.0f;
+        float angularVelocity = 1.0f;
+        var stopwatch = Stopwatch.StartNew();
+        var lastTime = stopwatch.Elapsed.TotalSeconds;
 
         while (!window.ShouldClose)
         {
             Glfw.PollEvents();
-            theta += 0.1f;
+            var currentTime = stopwatch.Elapsed.TotalSeconds;
+            var deltaTime = (float)(currentTime - lastTime);
+            lastTime = currentTime;
+            theta += angularVelocity * deltaTime;
 
             Uniforms uniforms = new(theta); 
             

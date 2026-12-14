@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Brutal;
 using Brutal.GlfwApi;
@@ -52,7 +53,7 @@ public class BouncingCircleDemo : IDemo
         
         
         float3 v = new float3(0.0f, 0.0f, 0.0f);
-        float3 w = new float3(0.0f, 0.02f, 0.0f);
+        float3 w = new float3(0.0f, 0.4f, 0.0f);
         
         ReadOnlySpan<Uniforms> uniform =
         [
@@ -228,12 +229,18 @@ public class BouncingCircleDemo : IDemo
         }
 
         
+        var stopwatch = Stopwatch.StartNew();
+        var lastTime = stopwatch.Elapsed.TotalSeconds;
 
         while (!window.ShouldClose)
         {
             Glfw.PollEvents();
+            var currentTime = stopwatch.Elapsed.TotalSeconds;
+            var deltaTime = (float)(currentTime - lastTime);
+            lastTime = currentTime;
+            
             w[1]*= MathF.Sign(1.0f-0.5f- v.Length());
-            v[1] += w[1];
+            v[1] += w[1] * deltaTime;
 
             Uniforms uniforms = new(v); 
             
