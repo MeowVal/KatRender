@@ -70,6 +70,24 @@ public sealed class GpuBuffer : IDisposable
         return new GpuBuffer(allocator, buffer, allocation, allocationInfo, size);
     }
     
+    public static GpuBuffer CreateDynamicIndexBuffer<T>(VmaAllocator allocator, int capacity) where T : unmanaged
+    {
+        var size = ByteSize.Of<T>() * capacity;
+
+        allocator.CreateBuffer(
+            new VkBufferCreateInfo { Size = size, Usage = VkBufferUsageFlags.IndexBufferBit },
+            new VmaAllocationCreateInfo
+            {
+                Usage = VmaMemoryUsage.Auto,
+                Flags = VmaAllocationCreateFlags.HostAccessSequentialWriteBit | VmaAllocationCreateFlags.MappedBit
+            },
+            out var buffer,
+            out var allocation,
+            out var allocationInfo);
+
+        return new GpuBuffer(allocator, buffer, allocation, allocationInfo, size);
+    }
+    
     public static unsafe GpuBuffer CreateUniformBuffer<T>(VmaAllocator allocator, ReadOnlySpan<T> uniforms) where T : unmanaged
     {
         var uniformSize = ByteSize.Of(uniforms);
@@ -91,6 +109,20 @@ public sealed class GpuBuffer : IDisposable
         allocator.FlushAllocation(allocation, ByteSize.Zero, uniformSize);
 
         return new GpuBuffer(allocator, buffer, allocation, allocationInfo, uniformSize);
+    }
+    public static GpuBuffer CreateStagingBuffer(VmaAllocator allocator, ByteSize size) 
+    {
+        allocator.CreateBuffer(
+            new VkBufferCreateInfo { Size = size, Usage = VkBufferUsageFlags.TransferSrcBit },
+            new VmaAllocationCreateInfo
+            {
+                Usage = VmaMemoryUsage.Auto,
+                Flags = VmaAllocationCreateFlags.HostAccessSequentialWriteBit | VmaAllocationCreateFlags.MappedBit
+            },
+            out var buffer,
+            out var allocation,
+            out var allocationInfo);
+        return new GpuBuffer(allocator, buffer, allocation, allocationInfo, size);
     }
     
     public unsafe void Upload<T>(ReadOnlySpan<T> data) where T : unmanaged

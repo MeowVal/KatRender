@@ -1,5 +1,6 @@
 ﻿
 using Brutal.GlfwApi;
+using Brutal.ImGuiApi;
 using Brutal.VulkanApi;
 using KatRender.Demos;
 
@@ -21,6 +22,7 @@ Dictionary<string, Func<IDemo>> demos =
         ["bouncingCircle"] = () => new BouncingCircleDemo(),
         ["inputDevicesAndInteractionDemo"] = () => new InputDevicesAndInteractionDemo(),
     };
+var context = ImGui.CreateContext();
 
 try
 {
@@ -30,6 +32,7 @@ try
 }
 finally
 {
+    ImGui.DestroyContext(context);
     Glfw.Terminate();
 }
 

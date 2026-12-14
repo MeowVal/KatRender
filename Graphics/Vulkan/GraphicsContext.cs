@@ -53,7 +53,7 @@ public sealed class GraphicsContext: IDisposable
             new Instance.CreateInfo
             {
                 // For dynamic rendering.
-                AppInfo = new VkApplicationInfo { ApiVersion = (int)VulkanHelpers.Api.VERSION_1_3 },
+                AppInfo = new VkApplicationInfo { ApiVersion = (int)VulkanHelpers.Api.VERSION_1_4 },
                 Flags = VulkanHelpers.GetPlatformRequiredInstanceCreateFlags(),
                 EnabledExtensions = instanceExtensions,
                 EnabledLayers = [],
@@ -74,9 +74,30 @@ public sealed class GraphicsContext: IDisposable
         var queueFamily = selection.Value.GraphicsQueueFamily;
         
         var deviceExtensions = VulkanDeviceFactory.GetRequiredDeviceExtensions(physicalDevice);
-
+        physicalDevice.GetFeatures2();
         var priority = 1.0f;
-        var vulkan13Features = new VkPhysicalDeviceVulkan13Features { DynamicRendering = true };
+        var vulkan14Features = new VkPhysicalDeviceVulkan14Features
+        {
+            Maintenance5 = true,
+            Maintenance6 = true,
+            
+        };
+        
+        var vulkan13Features = new VkPhysicalDeviceVulkan13Features
+        {
+            DynamicRendering = true, 
+            Synchronization2 = true,
+            Next = &vulkan14Features,
+        };
+        var  vulkan12Features = new VkPhysicalDeviceVulkan12Features
+        {
+            BufferDeviceAddress = true,
+            TimelineSemaphore = true,
+            DescriptorIndexing = true,
+            Next = &vulkan13Features,
+        };
+        
+
 
         var device = physicalDevice.CreateDevice(
             new DeviceEx.CreateInfo
@@ -91,7 +112,7 @@ public sealed class GraphicsContext: IDisposable
                         QueuePriorities = &priority,
                     },
                 ],
-                Next = &vulkan13Features,
+                Next = &vulkan12Features,
             }
         );
 
