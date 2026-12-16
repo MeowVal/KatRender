@@ -154,10 +154,10 @@ public sealed class GpuTexture : IDisposable
             imageRange,
             VkImageLayout.Undefined,
             VkImageLayout.TransferDstOptimal,
-            VkPipelineStageFlags.TopOfPipeBit,
-            VkPipelineStageFlags.TransferBit,
-            VkAccessFlags.None,
-            VkAccessFlags.TransferWriteBit
+            VkPipelineStageFlags2.TopOfPipeBit,
+            VkPipelineStageFlags2.TransferBit,
+            VkAccessFlags2.None,
+            VkAccessFlags2.TransferWriteBit
         );
         
         uploadCommands.Buffer.CopyBufferToImage(
@@ -200,10 +200,10 @@ public sealed class GpuTexture : IDisposable
             imageRange,
             VkImageLayout.TransferDstOptimal,
             VkImageLayout.ShaderReadOnlyOptimal,
-            VkPipelineStageFlags.TransferBit,
-            VkPipelineStageFlags.FragmentShaderBit,
-            VkAccessFlags.TransferWriteBit,
-            VkAccessFlags.ShaderReadBit
+            VkPipelineStageFlags2.TransferBit,
+            VkPipelineStageFlags2.FragmentShaderBit,
+            VkAccessFlags2.TransferWriteBit,
+            VkAccessFlags2.ShaderReadBit
         );
         
         uploadCommands.Buffer.End();

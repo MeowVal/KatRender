@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Brutal;
 using Brutal.GlfwApi;
@@ -22,13 +21,11 @@ public class InputDevicesAndInteractionDemo : IDemo
     public unsafe void Run()
     {
         Glfw.WindowHint(GlfwWindowHint.ClientApi, Glfw.Constants.GLFW_NO_API);
-        Glfw.WindowHint(GlfwWindowHint.Resizable,
-            Glfw.Constants.GLFW_FALSE); // A fixed size means no swapchain rebuilds.
+        Glfw.WindowHint(GlfwWindowHint.Resizable, Glfw.Constants.GLFW_FALSE); // A fixed size means no swapchain rebuilds.
 
         using var window = Glfw.CreateWindow(
             new GlfwWindow.CreateInfo { Title = "Drawing demo", Size = new int2(600, 600) }
         );
-        Console.WriteLine("window created "+window.Size);
 
         window.OnKey += (handle, key, _, _, _) =>
         {
@@ -40,11 +37,10 @@ public class InputDevicesAndInteractionDemo : IDemo
 
         io.BackendFlags |=
             ImGuiBackendFlags.RendererHasTextures;
-        
         // Rasterize fonts with FreeType instead of the built-in stb_truetype.
         var fonts = ImGui.GetIO().Fonts;
         fonts.SetFontLoader(ImGuiFreeType.GetFontLoader());
-
+        
         
         using var context = GraphicsContext.Create(window);
 
@@ -61,7 +57,10 @@ public class InputDevicesAndInteractionDemo : IDemo
 
         window.OnMouseButton += (handel, button, action, mods) =>
         {
-            if (button != GlfwMouseButton.Left) return;
+            if (button != GlfwMouseButton.Left) 
+                return;
+            if (ImGui.GetIO().WantCaptureMouse)
+                return;
             //mousepos = new float2((float)handel.CursorX, (float)handel.CursorY);
             var point = new Vertex(
                 new float3((float)handel.CursorX / handel.Size.X * 2.0f - 1.0f,
@@ -71,7 +70,7 @@ public class InputDevicesAndInteractionDemo : IDemo
         };
         
         //ReadOnlySpan<Vertex> vertices = CollectionsMarshal.AsSpan(verticesList);
-        float3 v = new float3(0.0f, 0.0f, 0.0f);
+        var v = new float3(0.0f, 0.0f, 0.0f);
         
         ReadOnlySpan<Uniforms> uniform =
         [
@@ -168,11 +167,6 @@ public class InputDevicesAndInteractionDemo : IDemo
             },
             null
         );
-        var poolSize = new VkDescriptorPoolSize
-        {
-            Type = VkDescriptorType.UniformBuffer,
-            DescriptorCount = 1,
-        };
 
         var descriptorPool = context.Device.CreateDescriptorPool(new DescriptorPoolEx.CreateInfo
             {
@@ -258,43 +252,22 @@ public class InputDevicesAndInteractionDemo : IDemo
             glfwBackend.NewFrame();
 
             ImGui.NewFrame();
-
-            ImGui.ShowDemoWindow();
-
-            ImGui.Render();
-            imGuiRenderer.EnsureTextures();
-            foreach (var tex in ImGui.GetPlatformIO().Textures)
+            ImGui.Begin("Input Devices & Interaction"u8);
+            
+            ImGui.Text("Point Colour"u8);
+            
+            if (ImGui.Button("Clear Canvas"u8))
             {
-                Console.WriteLine(tex.Status);
+                verticesList.Clear();
             }
             
-            imGuiRenderer.CreatePipeline(swapchain.Format);
-
-            imGuiRenderer.Render(ImGui.GetDrawData(), commands.Buffer);
-            var drawData = ImGui.GetDrawData();
+            ImGui.ColorEdit3("Point Colour"u8, ref pointColour);
+            ImGui.ColorEdit4("Background Colour"u8, ref clearColour);
+            ImGui.End();
             
             
 
-            Console.WriteLine(
-                $"Verts: {drawData.TotalVtxCount}");
-
-            Console.WriteLine(
-                $"Indices: {drawData.TotalIdxCount}");
-
-           /* foreach (var drawList in drawData.CmdLists)
-            {
-                foreach (var cmd in drawList.CmdBuffer)
-                {
-                    Console.WriteLine(
-                        $"Elems: {cmd.ElemCount}");
-
-                    Console.WriteLine(
-                        $"Tex: {cmd.GetTexID()}");
-
-                    Console.WriteLine(
-                        $"{cmd.ClipRect.X}, {cmd.ClipRect.Y}, {cmd.ClipRect.Z}, {cmd.ClipRect.W}");
-                }
-            }*/
+          
             vertexBuffer.Upload( CollectionsMarshal.AsSpan(verticesList));
             
             var imageIndex = frameSync.BeginFrame(swapchain.Handle);
@@ -309,10 +282,10 @@ public class InputDevicesAndInteractionDemo : IDemo
                 swapchain.ColourRange,
                 VkImageLayout.Undefined,
                 VkImageLayout.ColorAttachmentOptimal,
-                VkPipelineStageFlags.ColorAttachmentOutputBit,
-                VkPipelineStageFlags.ColorAttachmentOutputBit,
-                VkAccessFlags.None,
-                VkAccessFlags.ColorAttachmentWriteBit
+                VkPipelineStageFlags2.ColorAttachmentOutputBit,
+                VkPipelineStageFlags2.ColorAttachmentOutputBit,
+                VkAccessFlags2.None,
+                VkAccessFlags2.ColorAttachmentWriteBit
             );
 
             var colorAttachment = new VkRenderingAttachmentInfo
@@ -324,8 +297,7 @@ public class InputDevicesAndInteractionDemo : IDemo
                 ClearValue = new VkClearColorValue { Float32 = clearColour },
             };
 
-            commands.Buffer.BeginRendering(
-                new VkRenderingInfo
+            commands.Buffer.BeginRendering(new VkRenderingInfo
                 {
                     RenderArea = new VkRect2D(swapchain.Extent),
                     LayerCount = 1,
@@ -336,7 +308,14 @@ public class InputDevicesAndInteractionDemo : IDemo
             commands.Buffer.BindPipeline(VkPipelineBindPoint.Graphics, pipeline);
             commands.Buffer.BindDescriptorSets(VkPipelineBindPoint.Graphics, pipelineLayout, 0, [descriptorSet], []);
             commands.Buffer.BindVertexBuffers(0, [vertexBuffer.Buffer], [new ByteSize64(0)]);
-            commands.Buffer.Draw(maxPoints, 1, 0, 0);
+            commands.Buffer.Draw(verticesList.Count, 1, 0, 0);
+
+            ImGui.Render();
+            imGuiRenderer.EnsureTextures();
+            
+            imGuiRenderer.Render(ImGui.GetDrawData(), commands.Buffer);
+         
+            
             commands.Buffer.EndRendering();
 
             KatsVulkanHelpers.TransitionImage(
@@ -345,10 +324,10 @@ public class InputDevicesAndInteractionDemo : IDemo
                 swapchain.ColourRange,
                 VkImageLayout.ColorAttachmentOptimal,
                 VkImageLayout.PresentSrcKHR,
-                VkPipelineStageFlags.ColorAttachmentOutputBit,
-                VkPipelineStageFlags.BottomOfPipeBit,
-                VkAccessFlags.ColorAttachmentWriteBit,
-                VkAccessFlags.None
+                VkPipelineStageFlags2.ColorAttachmentOutputBit,
+                VkPipelineStageFlags2.BottomOfPipeBit,
+                VkAccessFlags2.ColorAttachmentWriteBit,
+                VkAccessFlags2.None
             );
 
             commands.Buffer.End();

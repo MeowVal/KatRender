@@ -49,8 +49,7 @@ public sealed class GraphicsContext: IDisposable
         for (var i = 0; i < glfwExtensionCount; i++)
             instanceExtensions.Add(Utf8.GetString(glfwExtensions[i]));
 
-        var instance = Vulkan.CreateInstance(
-            new Instance.CreateInfo
+        var instance = Vulkan.CreateInstance(new Instance.CreateInfo
             {
                 // For dynamic rendering.
                 AppInfo = new VkApplicationInfo { ApiVersion = (int)VulkanHelpers.Api.VERSION_1_4 },
@@ -78,6 +77,7 @@ public sealed class GraphicsContext: IDisposable
         var priority = 1.0f;
         var vulkan14Features = new VkPhysicalDeviceVulkan14Features
         {
+            PushDescriptor = true,
             Maintenance5 = true,
             Maintenance6 = true,
             
@@ -99,8 +99,7 @@ public sealed class GraphicsContext: IDisposable
         
 
 
-        var device = physicalDevice.CreateDevice(
-            new DeviceEx.CreateInfo
+        var device = physicalDevice.CreateDevice(new DeviceEx.CreateInfo
             {
                 Extensions = deviceExtensions,
                 QueueCreateInfos =

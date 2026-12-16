@@ -1,12 +1,15 @@
 using Brutal;
 using Brutal.ImGuiApi;
 using Brutal.ImGuiApi.Backends;
+using Brutal.Numerics;
 using Brutal.Pointers.Extensions;
+using Brutal.SlangApi;
 using Brutal.VulkanApi;
 using Brutal.VulkanApi.Abstractions;
 using CommunityToolkit.HighPerformance;
 using KatRender.Core;
 using KatRender.Graphics.Buffers;
+using KatRender.Graphics.Shaders;
 using KatRender.Graphics.Vulkan;
 
 namespace KatRender.Editor;
@@ -57,7 +60,6 @@ public class ImGuiRenderer : IDisposable
                      VkDescriptorPoolCreateFlags.FreeDescriptorSetBit,
 
                  MaxSets = 16,
-
                  PoolSizes =
                  [
                      new VkDescriptorPoolSize
@@ -75,22 +77,6 @@ public class ImGuiRenderer : IDisposable
          
 
          CreatePipeline(colourFormat);
-         EnsureTextures();
-     }
-     private unsafe void CreateShaderModules(out VkShaderModule vert, out VkShaderModule frag)
-     {
-         // Create the shader modules
-         fixed (uint* vertSourcePtr = ShaderSource.Vert)
-             vert = _context.Device.CreateShaderModule(
-                 new VkShaderModuleCreateInfo { CodeSize = ByteSize.Of(ShaderSource.Vert), Code = (int*)vertSourcePtr },
-                 null
-             );
-
-         fixed (uint* fragSourcePtr = ShaderSource.Frag)
-             frag = _context.Device.CreateShaderModule(
-                 new VkShaderModuleCreateInfo { CodeSize = ByteSize.Of(ShaderSource.Frag), Code = (int*)fragSourcePtr },
-                 null
-             );
      }
 
      public unsafe void CreatePipeline(VkFormat colourFormat)
@@ -113,7 +99,7 @@ public class ImGuiRenderer : IDisposable
              };
          
 
-         CreateShaderModules(out var shaderModuleVert, out var shaderModuleFrag);
+         
          
          _pipelineLayout = _context.Device.CreatePipelineLayout(
              [_descriptorSetLayout],
@@ -122,21 +108,30 @@ public class ImGuiRenderer : IDisposable
          );
          var shaderName = "main"u8;
 
-        Span<VkPipelineShaderStageCreateInfo> stages =
-        [
-            new()
-            {
-                Stage = VkShaderStageFlags.VertexBit,
-                Module = shaderModuleVert,
-                Name = shaderName.AsPointer(),
-            },
-            new()
-            {
-                Stage = VkShaderStageFlags.FragmentBit,
-                Module = shaderModuleFrag,
-                Name = shaderName.AsPointer(),
-            },
-        ];
+         var shaderSource = "Shaders/ImGui.slang"u8;
+         // ShaderStages owns the modules and destroys them on Dispose.
+         using var shaderStages = new ShaderStages(
+             _context.Device,
+             [
+                 Presets.ShaderStage.Vertex(
+                     SlangShaderCompiler.Compile(
+                         _context.Device,
+                         shaderSource,
+                         "vertexMain"u8,
+                         Stage.Vertex
+                     )
+                 ),
+                 Presets.ShaderStage.Fragment(
+                     SlangShaderCompiler.Compile(
+                         _context.Device,
+                         shaderSource,
+                         "fragmentMain"u8,
+                         Stage.Fragment
+                     )
+                 ),
+             ],
+             null
+         );
 
         var bindingDesc = new VkVertexInputBindingDescription
         {
@@ -168,7 +163,6 @@ public class ImGuiRenderer : IDisposable
                 Offset = ByteSize.OffsetOf<ImDrawVert>(nameof(ImDrawVert.col)),
             },
         ];
-
         var vertexInfo = new VkPipelineVertexInputStateCreateInfo
         {
             VertexBindingDescriptionCount = 1,
@@ -227,7 +221,7 @@ public class ImGuiRenderer : IDisposable
              {
                  Next = &renderingInfo,
                  StageCount = 2,
-                 Stages = stages.AsPointer(),
+                 Stages = shaderStages,
                  VertexInputState = &vertexInfo,
                  InputAssemblyState = &inputAssemblyStateCreateInfo,
                  ViewportState = &viewportInfo,
@@ -325,8 +319,8 @@ public class ImGuiRenderer : IDisposable
 
         Span<ushort> indices = new ushort[drawData.TotalIdxCount];
 
-        int vertexOffset = 0;
-        int indexOffset = 0;
+        var vertexOffset = 0;
+        var indexOffset = 0;
 
         foreach (var drawList in drawData.CmdLists)
         {
@@ -356,12 +350,15 @@ public class ImGuiRenderer : IDisposable
                throw new Exception("ImGui pipeline was never created.");
            if (_pipelineLayout.IsNull())
                throw new Exception("ImGui pipeline layout was never created.");
-           
-           Console.WriteLine(
-               $"DisplaySize: {drawData.DisplaySize}");
-           
-           Console.WriteLine(
-               $"DisplayPos: {drawData.DisplayPos}");
+           UploadDrawData(drawData);
+
+           commandBuffer.BindPipeline(VkPipelineBindPoint.Graphics, _pipeline);
+
+           commandBuffer.BindVertexBuffers(0, [_vertexBuffer.Buffer], [ByteSize.Zero]);
+            
+           commandBuffer.BindIndexBuffer(_indexBuffer.Buffer,ByteSize.Zero, VkIndexType.UInt16);
+           var framebufferSize = drawData.DisplaySize * drawData.FramebufferScale;
+
            Span<float> scale =
            [
                2.0f / drawData.DisplaySize.X,
@@ -374,14 +371,6 @@ public class ImGuiRenderer : IDisposable
                -1.0f - drawData.DisplayPos.Y * scale[1]
            ];
 
-           UploadDrawData(drawData);
-
-           commandBuffer.BindPipeline(VkPipelineBindPoint.Graphics, _pipeline);
-
-           commandBuffer.BindVertexBuffers(0, [_vertexBuffer.Buffer], [ByteSize.Zero]);
-
-           commandBuffer.BindIndexBuffer(_indexBuffer.Buffer,ByteSize.Zero, VkIndexType.UInt16);
-           var framebufferSize = drawData.DisplaySize * drawData.FramebufferScale;
            commandBuffer.SetViewport(
                0,
                [
@@ -414,20 +403,27 @@ public class ImGuiRenderer : IDisposable
            {
                foreach (var cmd in drawList.CmdBuffer)
                {
+                   var clipMinX = (cmd.ClipRect.X - drawData.DisplayPos.X) * drawData.FramebufferScale.X;
+
+                   var clipMinY = (cmd.ClipRect.Y - drawData.DisplayPos.Y) * drawData.FramebufferScale.Y;
+
+                   var clipMaxX = (cmd.ClipRect.Z - drawData.DisplayPos.X) * drawData.FramebufferScale.X;
+
+                   var clipMaxY = (cmd.ClipRect.W - drawData.DisplayPos.Y) * drawData.FramebufferScale.Y;
                    Span<VkRect2D> scissor =
                    [
                        new()
                        {
                            Offset = new VkOffset2D
                            {
-                               X = (int)cmd.ClipRect.X,
-                               Y = (int)cmd.ClipRect.Y
+                               X = (int)clipMinX,
+                               Y = (int)clipMinY
                            },
 
                            Extent = new VkExtent2D
                            {
-                               Width  = (int)(cmd.ClipRect.Z - cmd.ClipRect.X),
-                               Height = (int)(cmd.ClipRect.W - cmd.ClipRect.Y)
+                               Width  = (int)(clipMaxX - clipMinX),
+                               Height = (int)(clipMaxY - clipMinY)
                            }
                        }
                    ];
@@ -435,11 +431,8 @@ public class ImGuiRenderer : IDisposable
                    commandBuffer.SetScissor(0, scissor);
                    var descriptorSet = new VkDescriptorSet(cmd.GetTexID());
 
-                   commandBuffer.BindDescriptorSets(VkPipelineBindPoint.Graphics, _pipelineLayout, 0, [descriptorSet],
-                       []);
+                   commandBuffer.BindDescriptorSets(VkPipelineBindPoint.Graphics, _pipelineLayout, 0, [descriptorSet], []);
                    
-                   Console.WriteLine(
-                       $"TexID: {cmd.GetTexID()}");
 
                    commandBuffer.DrawIndexed(
                        (int)cmd.ElemCount,
@@ -463,111 +456,3 @@ public class ImGuiRenderer : IDisposable
         
     }
 }
-
-static class ShaderSource
-    {
-        /*
-        #version 450 core
-        layout(location = 0) in vec2 aPos;
-        layout(location = 1) in vec2 aUV;
-        layout(location = 2) in vec4 aColor;
-        layout(push_constant) uniform uPushConstant { vec2 uScale; vec2 uTranslate; } pc;
-
-        out gl_PerVertex { vec4 gl_Position; };
-        layout(location = 0) out struct { vec4 Color; vec2 UV; } Out;
-
-        void main()
-        {
-            Out.Color = aColor;
-            Out.UV = aUV;
-            gl_Position = vec4(aPos * pc.uScale + pc.uTranslate, 0, 1);
-        }
-        */
-
-        // csharpier-ignore
-        public static readonly uint[] Vert =
-        [
-            0x07230203,0x00010000,0x00080001,0x0000002e,0x00000000,0x00020011,0x00000001,0x0006000b,
-            0x00000001,0x4c534c47,0x6474732e,0x3035342e,0x00000000,0x0003000e,0x00000000,0x00000001,
-            0x000a000f,0x00000000,0x00000004,0x6e69616d,0x00000000,0x0000000b,0x0000000f,0x00000015,
-            0x0000001b,0x0000001c,0x00030003,0x00000002,0x000001c2,0x00040005,0x00000004,0x6e69616d,
-            0x00000000,0x00030005,0x00000009,0x00000000,0x00050006,0x00000009,0x00000000,0x6f6c6f43,
-            0x00000072,0x00040006,0x00000009,0x00000001,0x00005655,0x00030005,0x0000000b,0x0074754f,
-            0x00040005,0x0000000f,0x6c6f4361,0x0000726f,0x00030005,0x00000015,0x00565561,0x00060005,
-            0x00000019,0x505f6c67,0x65567265,0x78657472,0x00000000,0x00060006,0x00000019,0x00000000,
-            0x505f6c67,0x7469736f,0x006e6f69,0x00030005,0x0000001b,0x00000000,0x00040005,0x0000001c,
-            0x736f5061,0x00000000,0x00060005,0x0000001e,0x73755075,0x6e6f4368,0x6e617473,0x00000074,
-            0x00050006,0x0000001e,0x00000000,0x61635375,0x0000656c,0x00060006,0x0000001e,0x00000001,
-            0x61725475,0x616c736e,0x00006574,0x00030005,0x00000020,0x00006370,0x00040047,0x0000000b,
-            0x0000001e,0x00000000,0x00040047,0x0000000f,0x0000001e,0x00000002,0x00040047,0x00000015,
-            0x0000001e,0x00000001,0x00050048,0x00000019,0x00000000,0x0000000b,0x00000000,0x00030047,
-            0x00000019,0x00000002,0x00040047,0x0000001c,0x0000001e,0x00000000,0x00050048,0x0000001e,
-            0x00000000,0x00000023,0x00000000,0x00050048,0x0000001e,0x00000001,0x00000023,0x00000008,
-            0x00030047,0x0000001e,0x00000002,0x00020013,0x00000002,0x00030021,0x00000003,0x00000002,
-            0x00030016,0x00000006,0x00000020,0x00040017,0x00000007,0x00000006,0x00000004,0x00040017,
-            0x00000008,0x00000006,0x00000002,0x0004001e,0x00000009,0x00000007,0x00000008,0x00040020,
-            0x0000000a,0x00000003,0x00000009,0x0004003b,0x0000000a,0x0000000b,0x00000003,0x00040015,
-            0x0000000c,0x00000020,0x00000001,0x0004002b,0x0000000c,0x0000000d,0x00000000,0x00040020,
-            0x0000000e,0x00000001,0x00000007,0x0004003b,0x0000000e,0x0000000f,0x00000001,0x00040020,
-            0x00000011,0x00000003,0x00000007,0x0004002b,0x0000000c,0x00000013,0x00000001,0x00040020,
-            0x00000014,0x00000001,0x00000008,0x0004003b,0x00000014,0x00000015,0x00000001,0x00040020,
-            0x00000017,0x00000003,0x00000008,0x0003001e,0x00000019,0x00000007,0x00040020,0x0000001a,
-            0x00000003,0x00000019,0x0004003b,0x0000001a,0x0000001b,0x00000003,0x0004003b,0x00000014,
-            0x0000001c,0x00000001,0x0004001e,0x0000001e,0x00000008,0x00000008,0x00040020,0x0000001f,
-            0x00000009,0x0000001e,0x0004003b,0x0000001f,0x00000020,0x00000009,0x00040020,0x00000021,
-            0x00000009,0x00000008,0x0004002b,0x00000006,0x00000028,0x00000000,0x0004002b,0x00000006,
-            0x00000029,0x3f800000,0x00050036,0x00000002,0x00000004,0x00000000,0x00000003,0x000200f8,
-            0x00000005,0x0004003d,0x00000007,0x00000010,0x0000000f,0x00050041,0x00000011,0x00000012,
-            0x0000000b,0x0000000d,0x0003003e,0x00000012,0x00000010,0x0004003d,0x00000008,0x00000016,
-            0x00000015,0x00050041,0x00000017,0x00000018,0x0000000b,0x00000013,0x0003003e,0x00000018,
-            0x00000016,0x0004003d,0x00000008,0x0000001d,0x0000001c,0x00050041,0x00000021,0x00000022,
-            0x00000020,0x0000000d,0x0004003d,0x00000008,0x00000023,0x00000022,0x00050085,0x00000008,
-            0x00000024,0x0000001d,0x00000023,0x00050041,0x00000021,0x00000025,0x00000020,0x00000013,
-            0x0004003d,0x00000008,0x00000026,0x00000025,0x00050081,0x00000008,0x00000027,0x00000024,
-            0x00000026,0x00050051,0x00000006,0x0000002a,0x00000027,0x00000000,0x00050051,0x00000006,
-            0x0000002b,0x00000027,0x00000001,0x00070050,0x00000007,0x0000002c,0x0000002a,0x0000002b,
-            0x00000028,0x00000029,0x00050041,0x00000011,0x0000002d,0x0000001b,0x0000000d,0x0003003e,
-            0x0000002d,0x0000002c,0x000100fd,0x00010038
-        ];
-
-        /*
-        #version 450 core
-        layout(location = 0) out vec4 fColor;
-        layout(set=0, binding=0) uniform sampler2D sTexture;
-        layout(location = 0) in struct { vec4 Color; vec2 UV; } In;
-        void main()
-        {
-            fColor = In.Color * texture(sTexture, In.UV.st);
-        }
-        */
-
-        // csharpier-ignore
-        public static readonly uint[] Frag =
-        [
-            0x07230203,0x00010000,0x00080001,0x0000001e,0x00000000,0x00020011,0x00000001,0x0006000b,
-            0x00000001,0x4c534c47,0x6474732e,0x3035342e,0x00000000,0x0003000e,0x00000000,0x00000001,
-            0x0007000f,0x00000004,0x00000004,0x6e69616d,0x00000000,0x00000009,0x0000000d,0x00030010,
-            0x00000004,0x00000007,0x00030003,0x00000002,0x000001c2,0x00040005,0x00000004,0x6e69616d,
-            0x00000000,0x00040005,0x00000009,0x6c6f4366,0x0000726f,0x00030005,0x0000000b,0x00000000,
-            0x00050006,0x0000000b,0x00000000,0x6f6c6f43,0x00000072,0x00040006,0x0000000b,0x00000001,
-            0x00005655,0x00030005,0x0000000d,0x00006e49,0x00050005,0x00000016,0x78655473,0x65727574,
-            0x00000000,0x00040047,0x00000009,0x0000001e,0x00000000,0x00040047,0x0000000d,0x0000001e,
-            0x00000000,0x00040047,0x00000016,0x00000022,0x00000000,0x00040047,0x00000016,0x00000021,
-            0x00000000,0x00020013,0x00000002,0x00030021,0x00000003,0x00000002,0x00030016,0x00000006,
-            0x00000020,0x00040017,0x00000007,0x00000006,0x00000004,0x00040020,0x00000008,0x00000003,
-            0x00000007,0x0004003b,0x00000008,0x00000009,0x00000003,0x00040017,0x0000000a,0x00000006,
-            0x00000002,0x0004001e,0x0000000b,0x00000007,0x0000000a,0x00040020,0x0000000c,0x00000001,
-            0x0000000b,0x0004003b,0x0000000c,0x0000000d,0x00000001,0x00040015,0x0000000e,0x00000020,
-            0x00000001,0x0004002b,0x0000000e,0x0000000f,0x00000000,0x00040020,0x00000010,0x00000001,
-            0x00000007,0x00090019,0x00000013,0x00000006,0x00000001,0x00000000,0x00000000,0x00000000,
-            0x00000001,0x00000000,0x0003001b,0x00000014,0x00000013,0x00040020,0x00000015,0x00000000,
-            0x00000014,0x0004003b,0x00000015,0x00000016,0x00000000,0x0004002b,0x0000000e,0x00000018,
-            0x00000001,0x00040020,0x00000019,0x00000001,0x0000000a,0x00050036,0x00000002,0x00000004,
-            0x00000000,0x00000003,0x000200f8,0x00000005,0x00050041,0x00000010,0x00000011,0x0000000d,
-            0x0000000f,0x0004003d,0x00000007,0x00000012,0x00000011,0x0004003d,0x00000014,0x00000017,
-            0x00000016,0x00050041,0x00000019,0x0000001a,0x0000000d,0x00000018,0x0004003d,0x0000000a,
-            0x0000001b,0x0000001a,0x00050057,0x00000007,0x0000001c,0x00000017,0x0000001b,0x00050085,
-            0x00000007,0x0000001d,0x00000012,0x0000001c,0x0003003e,0x00000009,0x0000001d,0x000100fd,
-            0x00010038
-        ];
-    }
