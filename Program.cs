@@ -1,4 +1,5 @@
 ﻿
+using System.Diagnostics;
 using Brutal.GlfwApi;
 using Brutal.ImGuiApi;
 using Brutal.VulkanApi;
@@ -14,21 +15,24 @@ if (!Glfw.Init())
 // GLFW can't find Brutal's Vulkan loader (libVulkanEx, not libvulkan.1) by itself, so touching Vulkan first loads it.
 _ = Vulkan.GetInstanceProcAddr;
 
-Dictionary<string, Func<IDemo>> demos =
-    new()
+Dictionary<string, Func<IDemo>> demos = new()
     {
-        ["triangle"] = () => new TriangleDemo(),
-        ["rotatingSquare"] = () => new RotatingSquareDemo(),
-        ["bouncingCircle"] = () => new BouncingCircleDemo(),
-        ["inputDevicesAndInteractionDemo"] = () => new InputDevicesAndInteractionDemo(),
+        ["Triangle"] = () => new TriangleDemo(),
+        ["Rotating Square"] = () => new RotatingSquareDemo(),
+        ["Bouncing Circle"] = () => new BouncingCircleDemo(),
+        ["Input Devices & Interaction"] = () => new InputDevicesAndInteractionDemo(),
     };
 var context = ImGui.CreateContext();
 
 try
 {
-    IDemo demo = new InputDevicesAndInteractionDemo();
+    DemoLauncher launcher = new DemoLauncher(demos);
 
-    demo.Run();
+    IDemo? selectedDemo = launcher.Run();
+    Console.WriteLine(
+        $"Selected demo: {selectedDemo?.GetType().Name ?? "None"}");
+
+    selectedDemo?.Run();
 }
 finally
 {
@@ -36,3 +40,9 @@ finally
     Glfw.Terminate();
 }
 
+enum LauncherState
+{
+    Splash,
+    Menu,
+    Launching
+}

@@ -319,6 +319,18 @@ public class ImGuiRenderer : IDisposable
              }
          }
      }
+     
+     public VkDescriptorSet RegisterTexture(GpuTexture texture)
+     {
+         return CreateImGuiDescriptorSet(_context, texture);
+     }
+
+     public void UnregisterTexture(VkDescriptorSet descriptorSet)
+     {
+         _context.Device.FreeDescriptorSets(
+             _descriptorPool,
+             [descriptorSet]);
+     }
 
      private unsafe VkDescriptorSet CreateImGuiDescriptorSet(GraphicsContext context, GpuTexture texture)
     {
