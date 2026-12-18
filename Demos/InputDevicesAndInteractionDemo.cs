@@ -9,8 +9,8 @@ using Brutal.SlangApi;
 using Brutal.VulkanApi;
 using Brutal.VulkanApi.Abstractions;
 using KatRender.Core;
-using KatRender.Editor;
 using KatRender.Graphics.Buffers;
+using KatRender.Graphics.Rendering;
 using KatRender.Graphics.Shaders;
 using KatRender.Graphics.Vulkan;
 
@@ -220,34 +220,6 @@ public class InputDevicesAndInteractionDemo : IDemo
         while (!window.ShouldClose)
         {
             Glfw.PollEvents();
-            //var currentTime = stopwatch.Elapsed.TotalSeconds;
-            //var deltaTime = (float)(currentTime - lastTime);
-            //lastTime = currentTime;
-            
-            //w[1]*= MathF.Sign(1.0f-0.5f- v.Length());
-            
-            //v[1] += w[1] * deltaTime;
-
-            //Uniforms uniforms = new(v); 
-            
-            //uniformBuffer.Upload( MemoryMarshal.CreateReadOnlySpan(ref uniforms, 1));
-            /*ImGui.NewFrame();
-            
-            ImGui.Begin("Input Devices & Interaction"u8);
-
-            ImGui.Text("Point Colour"u8);
-            
-            if (ImGui.Button("Clear Canvas"u8))
-            {
-                verticesList.Clear();
-            }
-            
-            ImGui.ColorEdit3("Point Colour"u8, ref pointColour);
-            ImGui.ColorEdit4("Background Colour"u8, ref clearColour);
-
-            ImGui.End();
-            ImGui.Render();
-            ImGui.EndFrame();*/
             
             glfwBackend.NewFrame();
 
@@ -271,6 +243,7 @@ public class InputDevicesAndInteractionDemo : IDemo
             vertexBuffer.Upload( CollectionsMarshal.AsSpan(verticesList));
             
             var imageIndex = frameSync.BeginFrame(swapchain.Handle);
+            imGuiRenderer.ProcessCompletedSubmissions();
             var image = swapchain.Images[imageIndex];
 
             commands.Buffer.Reset();
@@ -312,7 +285,6 @@ public class InputDevicesAndInteractionDemo : IDemo
 
             ImGui.Render();
             imGuiRenderer.EnsureTextures();
-            
             imGuiRenderer.Render(ImGui.GetDrawData(), commands.Buffer);
          
             

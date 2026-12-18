@@ -1,7 +1,6 @@
+using System.Runtime.InteropServices;
 using Brutal;
 using Brutal.ImGuiApi;
-using Brutal.ImGuiApi.Backends;
-using Brutal.Numerics;
 using Brutal.Pointers.Extensions;
 using Brutal.SlangApi;
 using Brutal.VulkanApi;
@@ -12,7 +11,7 @@ using KatRender.Graphics.Buffers;
 using KatRender.Graphics.Shaders;
 using KatRender.Graphics.Vulkan;
 
-namespace KatRender.Editor;
+namespace KatRender.Graphics.Rendering;
 
 public class ImGuiRenderer : IDisposable
 {
@@ -24,49 +23,36 @@ public class ImGuiRenderer : IDisposable
     private VkPipelineLayout _pipelineLayout;
     private readonly DescriptorPoolEx _descriptorPool;
     private readonly DescriptorSetLayoutEx _descriptorSetLayout;
-
-    private GpuTexture? _fontTexture;
-    private VkDescriptorSet _fontDescriptorSet;
-
+    private int _vertexCapacity = 10_000;
+    private int _indexCapacity = 20_000;
+    
      public ImGuiRenderer(GraphicsContext context, VkFormat colourFormat)
      {
          _context = context;
-         _vertexBuffer = GpuBuffer.CreateDynamicVertexBuffer<ImDrawVert>(context.Allocator, 10_000);
-         _indexBuffer = GpuBuffer.CreateDynamicIndexBuffer<ushort>(context.Allocator, 20_000);
-         _descriptorSetLayout = context.Device.CreateDescriptorSetLayout(
-             new DescriptorSetLayoutEx.CreateInfo
-             {
-                 Bindings =
-                 [
-                     new VkDescriptorSetLayoutBinding
+         _vertexBuffer = GpuBuffer.CreateDynamicVertexBuffer<ImDrawVert>(context.Allocator, _vertexCapacity);
+         _indexBuffer = GpuBuffer.CreateDynamicIndexBuffer<ushort>(context.Allocator, _indexCapacity);
+         _descriptorSetLayout = context.Device.CreateDescriptorSetLayout(new DescriptorSetLayoutEx.CreateInfo
+             { Bindings = [new VkDescriptorSetLayoutBinding
                      {
                          Binding = 0,
-                         DescriptorType =
-                             VkDescriptorType.CombinedImageSampler,
-
+                         DescriptorType = VkDescriptorType.CombinedImageSampler,
                          DescriptorCount = 1,
-
-                         StageFlags =
-                             VkShaderStageFlags.FragmentBit
+                         StageFlags = VkShaderStageFlags.FragmentBit
                      }
                  ]
              },
              null
          );
-         _descriptorPool = context.Device.CreateDescriptorPool(
-             new DescriptorPoolEx.CreateInfo
+         _descriptorPool = context.Device.CreateDescriptorPool(new DescriptorPoolEx.CreateInfo
              {
-                 Flags =
-                     VkDescriptorPoolCreateFlags.FreeDescriptorSetBit,
+                 Flags = VkDescriptorPoolCreateFlags.FreeDescriptorSetBit,
 
                  MaxSets = 16,
                  PoolSizes =
                  [
                      new VkDescriptorPoolSize
                      {
-                         Type =
-                             VkDescriptorType.CombinedImageSampler,
-
+                         Type = VkDescriptorType.CombinedImageSampler,
                          DescriptorCount = 16
                      }
                  ]
@@ -79,7 +65,7 @@ public class ImGuiRenderer : IDisposable
          CreatePipeline(colourFormat);
      }
 
-     public unsafe void CreatePipeline(VkFormat colourFormat)
+     private unsafe void CreatePipeline(VkFormat colourFormat)
      {
          var renderingInfo = new VkPipelineRenderingCreateInfo
          {
@@ -235,6 +221,74 @@ public class ImGuiRenderer : IDisposable
              null
          );
      }
+     public class ImGuiTexture
+     {
+         public required GpuTexture Texture { get; init; }
+         public required VkDescriptorSet DescriptorSet { get; init; }
+     }
+     private sealed class PendingTextureDeletion
+     {
+         public required ImGuiTexture Texture { get; init; }
+         public required GCHandle Handle { get; init; }
+     }
+
+     private readonly List<PendingTextureDeletion> _pendingTextureDeletions = [];
+     private static ImGuiTexture GetBackendTexture(ImTextureDataPtr tex)
+     {
+         if (tex.BackendUserData == 0)
+             throw new InvalidOperationException("Texture has no backend data.");
+
+         var handle = GCHandle.FromIntPtr(tex.BackendUserData);
+
+         return (ImGuiTexture)handle.Target!;
+     }
+     private void UpdateImGuiTexture(GraphicsContext context, ImTextureDataPtr tex)
+     {
+         var backendTexture = GetBackendTexture(tex);
+
+         backendTexture.Texture.UpdateRgba8Region(context, tex);
+
+         tex.SetStatus(ImTextureStatus.OK);
+     }
+     
+     
+     private void DestroyImGuiTexture(ImTextureDataPtr tex)
+     {
+         if (tex.BackendUserData == 0)
+             return;
+
+         var handle = GCHandle.FromIntPtr(tex.BackendUserData);
+         var backendTexture = (ImGuiTexture)handle.Target!;
+
+         _pendingTextureDeletions.Add(new PendingTextureDeletion
+         {
+             Texture = backendTexture,
+             Handle = handle,
+             
+         });
+
+         tex.BackendUserData = 0;
+         tex.SetTexID(ImTextureID.Invalid);
+         tex.SetStatus(ImTextureStatus.Destroyed);
+     }
+     private void ReleaseTexture(ImGuiTexture texture, GCHandle handle)
+     {
+         _context.Device.FreeDescriptorSets(_descriptorPool, [texture.DescriptorSet]);
+
+         texture.Texture.Dispose();
+         handle.Free();
+     }
+     public void ProcessCompletedSubmissions()
+     {
+         for (var i = _pendingTextureDeletions.Count - 1; i >= 0; i--)
+         {
+             var pending = _pendingTextureDeletions[i];
+             
+             ReleaseTexture(pending.Texture, pending.Handle);
+
+             _pendingTextureDeletions.RemoveAt(i);
+         }
+     }
 
      public void EnsureTextures()
      {
@@ -248,13 +302,19 @@ public class ImGuiRenderer : IDisposable
                      UploadImGuiTexture(_context, tex);
                      break;
 
-                 case ImTextureStatus.WantDestroy:
-                     // later
+                 case ImTextureStatus.WantUpdates:
+                     UpdateImGuiTexture(_context, tex);
                      break;
 
-                 case ImTextureStatus.WantUpdates:
-                     // later
+                 case ImTextureStatus.WantDestroy:
+                     DestroyImGuiTexture(tex);
                      break;
+                 case ImTextureStatus.OK:
+                     break;
+                 case ImTextureStatus.Destroyed:
+                     break;
+                 default:
+                     throw new ArgumentOutOfRangeException();
              }
          }
      }
@@ -262,11 +322,8 @@ public class ImGuiRenderer : IDisposable
      private unsafe VkDescriptorSet CreateImGuiDescriptorSet(GraphicsContext context, GpuTexture texture)
     {
         var descriptorSet = context.Device.AllocateDescriptorSet(_descriptorPool, _descriptorSetLayout);
-
         
-        
-        var imageInfo =
-            new VkDescriptorImageInfo
+        var imageInfo = new VkDescriptorImageInfo
             {
                 Sampler = texture.Sampler,
                 ImageView = texture.View,
@@ -280,8 +337,7 @@ public class ImGuiRenderer : IDisposable
                 {
                     DstSet = descriptorSet,
                     DescriptorCount = 1,
-                    DescriptorType =
-                        VkDescriptorType.CombinedImageSampler,
+                    DescriptorType = VkDescriptorType.CombinedImageSampler,
 
                     ImageInfo = &imageInfo
                 }
@@ -294,7 +350,10 @@ public class ImGuiRenderer : IDisposable
      
      private void UploadImGuiTexture(GraphicsContext context, ImTextureDataPtr tex)
      {
-         _fontTexture = GpuTexture.CreateRgba8Texture(
+         if (tex.BackendUserData != 0)
+             throw new InvalidOperationException("Texture already has backend data.");
+         
+         var texture = GpuTexture.CreateRgba8Texture(
                  context,
                  tex.GetPixels(),
                  tex.Width,
@@ -302,9 +361,18 @@ public class ImGuiRenderer : IDisposable
                  tex.GetSizeInBytes()
                  );
 
-         _fontDescriptorSet = CreateImGuiDescriptorSet(context, _fontTexture);
+         var descriptorSet  = CreateImGuiDescriptorSet(context, texture);
+         
+         var backendTexture = new ImGuiTexture
+         {
+             Texture = texture,
+             DescriptorSet = descriptorSet
+         };
+         var handle = GCHandle.Alloc(backendTexture);
 
-         tex.SetTexID(new ImTextureID(_fontDescriptorSet.VkHandle));
+         tex.BackendUserData = GCHandle.ToIntPtr(handle);
+         
+         tex.SetTexID(new ImTextureID(descriptorSet.VkHandle));
 
          tex.SetStatus(ImTextureStatus.OK);
 
@@ -315,6 +383,21 @@ public class ImGuiRenderer : IDisposable
         if (drawData.TotalVtxCount == 0)
             return;
 
+        if (drawData.TotalVtxCount > _vertexCapacity)
+        {
+            _vertexCapacity = Math.Max(_vertexCapacity * 2, drawData.TotalVtxCount);
+
+            _vertexBuffer.Dispose();
+            _vertexBuffer = GpuBuffer.CreateDynamicVertexBuffer<ImDrawVert>(_context.Allocator, _vertexCapacity);
+        }
+
+        if (drawData.TotalIdxCount > _indexCapacity)
+        {
+            _indexCapacity = Math.Max(_indexCapacity * 2, drawData.TotalIdxCount);
+
+            _indexBuffer.Dispose();
+            _indexBuffer = GpuBuffer.CreateDynamicIndexBuffer<ushort>(_context.Allocator, _indexCapacity);
+        }
         Span<ImDrawVert> vertices = new ImDrawVert[drawData.TotalVtxCount];
 
         Span<ushort> indices = new ushort[drawData.TotalIdxCount];
@@ -449,10 +532,36 @@ public class ImGuiRenderer : IDisposable
 
     public void Dispose()
     {
-        _fontTexture?.Dispose();
+        _context.Device.WaitIdle();
+        
+        // Release textures awaiting deferred destruction.
+        ProcessCompletedSubmissions();
+
+        // Release textures still registered with ImGui.
+        foreach (var tex in ImGui.GetPlatformIO().Textures)
+        {
+            if (tex.BackendUserData == 0)
+                continue;
+
+            var handle = GCHandle.FromIntPtr(tex.BackendUserData);
+            var texture = (ImGuiTexture)handle.Target!;
+
+            ReleaseTexture(texture, handle);
+
+            tex.BackendUserData = 0;
+            tex.SetTexID(ImTextureID.Invalid);
+            tex.SetStatus(ImTextureStatus.Destroyed);
+        }
+
+
+        _pendingTextureDeletions.Clear();
+        
+        _context.Device.DestroyPipeline(_pipeline, null);
+        _context.Device.DestroyPipelineLayout(_pipelineLayout, null);
         _vertexBuffer.Dispose();
         _indexBuffer.Dispose();
-        
+        _descriptorPool.Dispose();
+        _descriptorSetLayout.Dispose();
         
     }
 }

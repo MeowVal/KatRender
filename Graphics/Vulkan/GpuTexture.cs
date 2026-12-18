@@ -143,7 +143,8 @@ public sealed class GpuTexture : IDisposable
     }
 
     private static void UploadToImage(GraphicsContext context, int width, int height, VkImage image,
-        VkImageSubresourceRange imageRange, GpuBuffer stagingBuffer)
+        VkImageSubresourceRange imageRange, GpuBuffer stagingBuffer, VkImageLayout oldLayout = VkImageLayout.Undefined,
+        int offsetX = 0, int offsetY = 0)
     {
         using var uploadCommands = CommandContext.Create(context.Device, context.GraphicsQueueFamily);
         uploadCommands.Buffer.Begin(VkCommandBufferUsageFlags.OneTimeSubmitBit);
@@ -154,9 +155,9 @@ public sealed class GpuTexture : IDisposable
             imageRange,
             VkImageLayout.Undefined,
             VkImageLayout.TransferDstOptimal,
-            VkPipelineStageFlags2.TopOfPipeBit,
+            oldLayout == VkImageLayout.Undefined ? VkPipelineStageFlags2.TopOfPipeBit : VkPipelineStageFlags2.FragmentShaderBit,
             VkPipelineStageFlags2.TransferBit,
-            VkAccessFlags2.None,
+            oldLayout == VkImageLayout.Undefined ? VkAccessFlags2.None : VkAccessFlags2.ShaderReadBit,
             VkAccessFlags2.TransferWriteBit
         );
         
@@ -168,30 +169,29 @@ public sealed class GpuTexture : IDisposable
                 new VkBufferImageCopy
                 {
                     BufferOffset = ByteSize.Zero,
+                    BufferRowLength = 0,
+                    BufferImageHeight = 0,
                     
-                    ImageSubresource =
-                        new VkImageSubresourceLayers
-                        {
-                            AspectMask = VkImageAspectFlags.ColorBit,
-
-                            MipLevel = 0,
-                            BaseArrayLayer = 0,
-                            LayerCount = 1
-                        },
+                    ImageSubresource = new VkImageSubresourceLayers
+                    {
+                        AspectMask = VkImageAspectFlags.ColorBit,
+                        MipLevel = 0,
+                        BaseArrayLayer = 0,
+                        LayerCount = 1
+                    },
                     ImageOffset = new VkOffset3D
                     {
-                        X = 0,
-                        Y = 0,
+                        X = offsetX,
+                        Y = offsetY,
                         Z = 0
                     },
 
-                    ImageExtent =
-                        new VkExtent3D
-                        {
-                            Width = width,
-                            Height = height,
-                            Depth = 1
-                        }
+                    ImageExtent = new VkExtent3D
+                    {
+                        Width = width,
+                        Height = height,
+                        Depth = 1
+                    }
                 }
             ]);
         KatsVulkanHelpers.TransitionImage(
@@ -221,6 +221,60 @@ public sealed class GpuTexture : IDisposable
         context.Device.WaitForFence(fence, -1);
 
         context.Device.DestroyFence(fence, null);
+    }
+    public unsafe void UpdateRgba8Region(GraphicsContext context, ImTextureDataPtr tex)
+    {
+        var rect = tex.UpdateRect;
+
+        if (rect.w <= 0 || rect.h <= 0)
+            return;
+
+        if (tex.Format != ImTextureFormat.RGBA32)
+            throw new NotSupportedException("Expected RGBA32 texture.");
+
+        int rowSize = checked(rect.w * tex.BytesPerPixel);
+        int byteCount = checked(rowSize * rect.h);
+
+        using var stagingBuffer = GpuBuffer.CreateStagingBuffer(context.Allocator, (ByteSize)byteCount);
+
+        byte* destination = (byte*)stagingBuffer.AllocationInfo.PMappedData;
+
+        for (int y = 0; y < rect.h; y++)
+        {
+            byte* source = (byte*)tex.GetPixelsAt(rect.x, rect.y + y);
+
+            Buffer.MemoryCopy(
+                source,
+                destination + y * rowSize,
+                rowSize,
+                rowSize
+            );
+        }
+
+        context.Allocator.FlushAllocation(
+            stagingBuffer.Allocation,
+            ByteSize.Zero,
+            (ByteSize)byteCount
+        );
+
+        var imageRange = new VkImageSubresourceRange
+        {
+            AspectMask = VkImageAspectFlags.ColorBit,
+            LevelCount = 1,
+            LayerCount = 1
+        };
+
+        UploadToImage(
+            context,
+            rect.w,
+            rect.h,
+            Image,
+            imageRange,
+            stagingBuffer,
+            VkImageLayout.ShaderReadOnlyOptimal,
+            rect.x,
+            rect.y
+        );
     }
 
     public void Dispose()
