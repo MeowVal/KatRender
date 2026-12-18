@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Brutal;
 using Brutal.ImGuiApi;
+using Brutal.Numerics;
 using Brutal.Pointers.Extensions;
 using Brutal.SlangApi;
 using Brutal.VulkanApi;
@@ -425,7 +426,7 @@ public class ImGuiRenderer : IDisposable
         _indexBuffer.Upload(indices);
     }
 
-     public void Render(ImDrawDataPtr drawData, CommandBuffer commandBuffer)
+     public void Render(ImDrawDataPtr drawData, CommandBuffer commandBuffer, float2 framebufferSize)
        {
            if (drawData.TotalVtxCount == 0)
                return;
@@ -440,7 +441,6 @@ public class ImGuiRenderer : IDisposable
            commandBuffer.BindVertexBuffers(0, [_vertexBuffer.Buffer], [ByteSize.Zero]);
             
            commandBuffer.BindIndexBuffer(_indexBuffer.Buffer,ByteSize.Zero, VkIndexType.UInt16);
-           var framebufferSize = drawData.DisplaySize * drawData.FramebufferScale;
 
            Span<float> scale =
            [
@@ -481,32 +481,50 @@ public class ImGuiRenderer : IDisposable
 
            int globalIndexOffset = 0;
            int globalVertexOffset = 0;
+           var clipScale = new float2(framebufferSize.X / drawData.DisplaySize.X, framebufferSize.Y / drawData.DisplaySize.Y);
 
            foreach (var drawList in drawData.CmdLists)
            {
                foreach (var cmd in drawList.CmdBuffer)
                {
-                   var clipMinX = (cmd.ClipRect.X - drawData.DisplayPos.X) * drawData.FramebufferScale.X;
+                   var clipMinX = (cmd.ClipRect.X - drawData.DisplayPos.X) * clipScale.X;
 
-                   var clipMinY = (cmd.ClipRect.Y - drawData.DisplayPos.Y) * drawData.FramebufferScale.Y;
+                   var clipMinY = (cmd.ClipRect.Y - drawData.DisplayPos.Y) * clipScale.Y;
 
-                   var clipMaxX = (cmd.ClipRect.Z - drawData.DisplayPos.X) * drawData.FramebufferScale.X;
+                   var clipMaxX = (cmd.ClipRect.Z - drawData.DisplayPos.X) * clipScale.X;
 
-                   var clipMaxY = (cmd.ClipRect.W - drawData.DisplayPos.Y) * drawData.FramebufferScale.Y;
+                   var clipMaxY = (cmd.ClipRect.W - drawData.DisplayPos.Y) * clipScale.Y;
+                   
+                   // Clamp to the actual framebuffer dimensions.
+                   clipMinX = Math.Clamp(clipMinX, 0f, framebufferSize.X);
+                   clipMinY = Math.Clamp(clipMinY, 0f, framebufferSize.Y);
+                   clipMaxX = Math.Clamp(clipMaxX, 0f, framebufferSize.X);
+                   clipMaxY = Math.Clamp(clipMaxY, 0f, framebufferSize.Y);
+
+                    // Nothing visible after clipping.
+                   if (clipMaxX <= clipMinX || clipMaxY <= clipMinY)
+                       continue;
+                   
+                   // Convert to pixel boundaries.
+                   int minX = (int)MathF.Floor(clipMinX);
+                   int minY = (int)MathF.Floor(clipMinY);
+                   int maxX = (int)MathF.Ceiling(clipMaxX);
+                   int maxY = (int)MathF.Ceiling(clipMaxY);
+                   
                    Span<VkRect2D> scissor =
                    [
                        new()
                        {
                            Offset = new VkOffset2D
                            {
-                               X = (int)clipMinX,
-                               Y = (int)clipMinY
+                               X = minX,
+                               Y = minY
                            },
 
                            Extent = new VkExtent2D
                            {
-                               Width  = (int)(clipMaxX - clipMinX),
-                               Height = (int)(clipMaxY - clipMinY)
+                               Width  = maxX - minX,
+                               Height = maxY - minY
                            }
                        }
                    ];

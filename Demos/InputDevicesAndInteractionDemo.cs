@@ -76,7 +76,7 @@ public class InputDevicesAndInteractionDemo : IDemo
         [
             new (v), 
         ];
-        using var vertexBuffer = GpuBuffer.CreateDynamicVertexBuffer<Vertex>(context.Allocator, maxPoints);
+        using var vertexBuffer = GpuBuffer.CreateDynamicVertexBuffer<Vertex>(context.Allocator, maxPoints * 6);
         using var uniformBuffer = GpuBuffer.CreateUniformBuffer(context.Allocator, uniform);
 
         using var swapchain = Swapchain.Create(context.PhysicalDevice, context.Device, context.Surface, window);
@@ -285,7 +285,7 @@ public class InputDevicesAndInteractionDemo : IDemo
 
             ImGui.Render();
             imGuiRenderer.EnsureTextures();
-            imGuiRenderer.Render(ImGui.GetDrawData(), commands.Buffer);
+            imGuiRenderer.Render(ImGui.GetDrawData(), commands.Buffer, new float2(swapchain.Extent.Width, swapchain.Extent.Height));
          
             
             commands.Buffer.EndRendering();
